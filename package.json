@@ -1,7 +1,7 @@
 {
   "name": "dsh-host-monitor",
-  "version": "1.2.0",
-  "description": "Host resource monitor for DSH: CPU, memory, GPUs, disks and network (RU/EN)",
+  "version": "1.3.0",
+  "description": "Cross-platform host monitor for DSH: Linux and Windows CPU, memory, GPUs, disks, network and hardware inventory",
   "license": "MIT",
   "keywords": [
     "dsh",
@@ -20,6 +20,10 @@
     "url": "https://github.com/rusrisotto/dsh-host-monitor/issues"
   },
   "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:live": "node --test test/windows-live.test.js"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -30,6 +34,7 @@
   "files": [
     "index.js",
     "client.js",
+    "lib",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -44,10 +49,10 @@
     },
     "client": {
       "platform": "web",
+      "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-runtime"
+        "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     }
   }

@@ -11,3 +11,4 @@
         gpuEnabled: true
         gpuCommand: nvidia-smi
         gpuIntervalMs: 2000
+        inventoryIntervalMs: 60000

@@ -8,16 +8,18 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
+import { WindowsCollector } from './lib/windows.js'
 
 const SECTOR_SIZE = 512
 const PAGE_SIZE = 4096
-const CPU_CHIP_RE = /^(k10temp|coretemp|zenpower|k8temp|cpu_thermal|cpu-thermal|soc_thermal|x86_pkg_temp)$/i
+const CPU_CHIP_RE = /^(k10temp|coretemp|zenpower|k8temp|cpu_thermal|cpu-thermal|soc_thermal|x86_pkg_temp|windows-thermal-zone)$/i
 const PHYSICAL_DISK_RE = /^(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+|bcache\d+)$/
 
 const DEFAULT_THRESHOLDS = Object.freeze({
   cpuUsage: [80, 92],
   memoryUsage: [80, 90],
   swapUsage: [80, 95],
+  commitUsage: [80, 95],
   cpuTemp: [80, 90],
   gpuUsage: [85, 95],
   gpuMemoryUsage: [85, 95],
@@ -167,7 +169,13 @@ function normalizeConfig(raw) {
     thresholds[key] = pairThreshold(thresholdsIn[key], DEFAULT_THRESHOLDS[key])
   }
   const mounts = Array.isArray(c.mounts)
-    ? c.mounts.filter((item) => typeof item === 'string' && item.startsWith('/'))
+    ? c.mounts
+        .filter(
+          (item) =>
+            typeof item === 'string' &&
+            (item.startsWith('/') || /^[A-Za-z]:(?:[\\/]|$)/.test(item.trim())),
+        )
+        .map((item) => item.trim())
     : 'auto'
   const interfaces = Array.isArray(c.interfaces)
     ? c.interfaces.filter((item) => typeof item === 'string' && item.length > 0)
@@ -192,6 +200,11 @@ function normalizeConfig(raw) {
         ? c.gpuCommand.trim()
         : 'nvidia-smi',
     gpuIntervalMs: clamp(Math.round(num(c.gpuIntervalMs) ?? 2000), 1000, 60000),
+    inventoryIntervalMs: clamp(Math.round(num(c.inventoryIntervalMs) ?? 60000), 5000, 3600000),
+    windowsPowerShellCommand:
+      typeof c.windowsPowerShellCommand === 'string' && c.windowsPowerShellCommand.trim()
+        ? c.windowsPowerShellCommand.trim()
+        : null,
     compactBar: c.compactBar !== false,
     includeVirtualInterfaces: c.includeVirtualInterfaces === true,
     thresholds,
@@ -943,10 +956,22 @@ function parseNvidiaSmi(text) {
   return { driverVersion, gpus }
 }
 
+function resolveNvidiaCommand(cfg) {
+  const configured = cfg.gpuCommand
+  if (configured === 'nvidia-smi' && process.platform === 'win32') {
+    const roots = [process.env.SystemRoot, process.env.windir, 'C:\\Windows'].filter(Boolean)
+    for (const root of new Set(roots)) {
+      const candidate = path.join(root, 'System32', 'nvidia-smi.exe')
+      if (existsSync(candidate)) return candidate
+    }
+  }
+  return configured
+}
+
 function runNvidiaSmi(cfg) {
   return new Promise((resolve) => {
     execFile(
-      cfg.gpuCommand,
+      resolveNvidiaCommand(cfg),
       ['-q'],
       { timeout: 5000, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
       (error, stdout, stderr) => {
@@ -1022,8 +1047,13 @@ function runSmartctl(cfg, disk) {
 }
 
 class HostMonitor {
-  constructor(config) {
+  constructor(config, options = {}) {
     this.cfg = normalizeConfig(config)
+    this.platform = options.platform || process.platform
+    this.windows =
+      this.platform === 'win32'
+        ? options.windowsCollector || new WindowsCollector(this.cfg, options.windowsOptions || {})
+        : null
     this.hostInfo = null
     this.prev = null
     this.history = []
@@ -1039,6 +1069,8 @@ class HostMonitor {
     this.timer = null
     this.firstTimer = null
     this.running = false
+    this.ticking = false
+    this.session = 0
   }
 
   historyWindowSec() {
@@ -1054,12 +1086,16 @@ class HostMonitor {
       diskTemperature: this.cfg.diskTemperature,
       gpuEnabled: this.cfg.gpuEnabled,
       gpuIntervalMs: this.cfg.gpuIntervalMs,
+      inventoryIntervalMs: this.cfg.inventoryIntervalMs,
+      platform: this.platform,
     }
   }
 
   start() {
     if (this.running) return
     this.running = true
+    this.session += 1
+    this.ticking = false
     this.hostInfo = {
       hostname: os.hostname(),
       osName: readOsName(),
@@ -1068,6 +1104,12 @@ class HostMonitor {
       arch: os.arch(),
       cpuModel: readCpuModel(),
       cores: os.cpus()?.length || 0,
+    }
+    if (this.windows) {
+      this.maybeRefreshGpu(Date.now())
+      this.firstTimer = setTimeout(() => this.tick(), 0)
+      if (typeof this.firstTimer.unref === 'function') this.firstTimer.unref()
+      return
     }
     this.prime()
     this.maybeRefreshGpu(Date.now())
@@ -1079,6 +1121,9 @@ class HostMonitor {
 
   stop() {
     this.running = false
+    this.session += 1
+    this.ticking = false
+    if (this.windows) this.windows.stop()
     if (this.firstTimer) clearTimeout(this.firstTimer)
     if (this.timer) clearInterval(this.timer)
     this.firstTimer = null
@@ -1114,11 +1159,16 @@ class HostMonitor {
   }
 
   prime() {
+    if (this.windows) return
     this.prev = this.collectRaw(Date.now())
   }
 
   tick() {
-    if (!this.running) return
+    if (!this.running || this.ticking) return
+    if (this.windows) {
+      this.tickWindows()
+      return
+    }
     try {
       const now = Date.now()
       const prev = this.prev
@@ -1142,7 +1192,57 @@ class HostMonitor {
     }
   }
 
+  async tickWindows() {
+    if (!this.running || this.ticking) return
+    const session = this.session
+    const startedAt = Date.now()
+    this.ticking = true
+    try {
+      const now = Date.now()
+      const raw = await this.windows.nextRaw(now)
+      if (!this.running || session !== this.session) return
+      if (raw.hardware?.os?.caption) {
+        this.hostInfo = {
+          ...this.hostInfo,
+          osName: raw.hardware.os.caption,
+          kernel: raw.hardware.os.version || this.hostInfo?.kernel || os.release(),
+        }
+      }
+      const prev = this.prev
+      if (!prev) {
+        this.prev = raw
+      } else {
+        const elapsedMs = Math.min(60000, Math.max(1, now - prev.time))
+        this.maybeRefreshGpu(now)
+        this.snapshot = this.buildSnapshot(raw, prev, elapsedMs, now)
+        this.prev = raw
+      }
+    } catch (error) {
+      if (this.running && session === this.session) {
+        this.snapshot = {
+          ...(this.snapshot || {}),
+          ready: false,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      }
+    } finally {
+      if (session === this.session) {
+        this.ticking = false
+        if (this.running) {
+          const elapsed = Date.now() - startedAt
+          const delay = Math.max(
+            100,
+            this.cfg.intervalMs - Math.min(elapsed, this.cfg.intervalMs - 100),
+          )
+          this.firstTimer = setTimeout(() => this.tick(), delay)
+          if (typeof this.firstTimer.unref === 'function') this.firstTimer.unref()
+        }
+      }
+    }
+  }
+
   maybeRefreshSmart(raw, now) {
+    if (this.windows) return
     const mode = this.cfg.diskTemperature
     if (mode === 'off' || mode === 'hwmon' || this.smartPending) return
     const hwmonDiskNames = new Set()
@@ -1249,6 +1349,8 @@ class HostMonitor {
   buildSnapshot(raw, prev, elapsedMs, now) {
     const th = this.cfg.thresholds
     const sec = Math.max(0.001, elapsedMs / 1000)
+    const isWindows = raw.platform === 'win32' || this.platform === 'win32'
+    const winHardware = raw.hardware?.available ? raw.hardware : null
 
     const diskByPath = new Map()
     for (const disk of raw.disks) {
@@ -1336,6 +1438,7 @@ class HostMonitor {
       ...cpuBreakdown,
       cores: coreUsage || [],
       coreCount: this.hostInfo?.cores || curCpu?.cores?.length || 0,
+      physicalCores: winHardware?.cpu?.physicalCores ?? null,
       freqMHz: raw.freqMHz,
       load: cpuLoad,
       temperatureC: cpuTempC,
@@ -1350,53 +1453,106 @@ class HostMonitor {
     // Memory and swap
     const mi = raw.meminfo || {}
     const memTotal = mi.MemTotal ?? 0
-    const memAvailable =
-      mi.MemAvailable ?? (mi.MemFree ?? 0) + (mi.Buffers ?? 0) + (mi.Cached ?? 0)
-    const memUsed = Math.max(0, memTotal - memAvailable)
-    const memUsageRaw = memTotal > 0 ? (memUsed / memTotal) * 100 : null
-    const swapTotal = mi.SwapTotal ?? 0
-    const swapFree = mi.SwapFree ?? 0
-    const swapUsed = Math.max(0, swapTotal - swapFree)
-    const swapUsageRaw = swapTotal > 0 ? (swapUsed / swapTotal) * 100 : null
-    let swapInBps = null
-    let swapOutBps = null
-    if (prev.vmstat && raw.vmstat) {
-      const dIn = Math.max(0, (raw.vmstat.pswpin ?? 0) - (prev.vmstat.pswpin ?? 0))
-      const dOut = Math.max(0, (raw.vmstat.pswpout ?? 0) - (prev.vmstat.pswpout ?? 0))
-      swapInBps = Math.round((dIn * PAGE_SIZE) / sec)
-      swapOutBps = Math.round((dOut * PAGE_SIZE) / sec)
-    }
-    const cachedBytes = Math.max(
-      0,
-      (mi.Cached ?? 0) + (mi.SReclaimable ?? 0) - (mi.Shmem ?? 0),
-    )
-    const memoryReasons = sortReasons([
-      thresholdReason(memUsageRaw, th.memoryUsage, 'mem.usage', { unit: 'pct' }),
-      swapTotal > 0
-        ? thresholdReason(swapUsageRaw, th.swapUsage, 'mem.swap', { unit: 'pct' })
-        : null,
-    ])
-    const memory = {
-      totalBytes: memTotal,
-      usedBytes: memUsed,
-      availableBytes: memAvailable,
-      freeBytes: mi.MemFree ?? 0,
-      cachedBytes,
-      buffersBytes: mi.Buffers ?? 0,
-      usagePct: round(memUsageRaw, 1),
-      swapTotalBytes: swapTotal,
-      swapUsedBytes: swapUsed,
-      swapFreeBytes: swapFree,
-      swapUsagePct: round(swapUsageRaw, 1),
-      swapInBps,
-      swapOutBps,
-      psi: raw.psi?.memory || null,
-      status: combineStatus([
-        statusFrom(memUsageRaw, th.memoryUsage),
-        swapTotal > 0 ? statusFrom(swapUsageRaw, th.swapUsage) : null,
-      ]),
-      reasons: memoryReasons,
-      incomplete: hasIncompleteData(memoryReasons),
+    let memory
+    if (isWindows) {
+      const memAvailable = mi.MemAvailable ?? mi.MemFree ?? 0
+      const memUsed = Math.max(0, memTotal - memAvailable)
+      const memUsageRaw = memTotal > 0 ? (memUsed / memTotal) * 100 : null
+      const commitLimit = mi.CommitLimitBytes ?? null
+      const committed = mi.CommittedBytes ?? null
+      const commitUsageRaw =
+        commitLimit != null && commitLimit > 0 && committed != null
+          ? (committed / commitLimit) * 100
+          : null
+      const memoryReasons = sortReasons([
+        thresholdReason(memUsageRaw, th.memoryUsage, 'mem.usage', { unit: 'pct' }),
+        thresholdReason(commitUsageRaw, th.commitUsage, 'mem.commit', { unit: 'pct' }),
+      ])
+      memory = {
+        totalBytes: memTotal,
+        usedBytes: memUsed,
+        availableBytes: memAvailable,
+        freeBytes: mi.MemFree ?? null,
+        cachedBytes: mi.MemCached ?? null,
+        buffersBytes: null,
+        standbyCacheBytes: mi.StandbyCacheBytes ?? null,
+        modifiedPageListBytes: mi.ModifiedPageListBytes ?? null,
+        usagePct: round(memUsageRaw, 1),
+        swapTotalBytes: null,
+        swapUsedBytes: null,
+        swapFreeBytes: null,
+        swapUsagePct: null,
+        swapSupported: false,
+        swapInBps: null,
+        swapOutBps: null,
+        commit: {
+          limitBytes: commitLimit,
+          usedBytes: committed,
+          freeBytes:
+            commitLimit != null && committed != null ? Math.max(0, commitLimit - committed) : null,
+          usagePct: round(commitUsageRaw, 1),
+        },
+        psi: raw.psi?.memory || null,
+        status: combineStatus([
+          statusFrom(memUsageRaw, th.memoryUsage),
+          statusFrom(commitUsageRaw, th.commitUsage),
+        ]),
+        reasons: memoryReasons,
+        incomplete: hasIncompleteData(memoryReasons),
+      }
+    } else {
+      const memAvailable =
+        mi.MemAvailable ?? (mi.MemFree ?? 0) + (mi.Buffers ?? 0) + (mi.Cached ?? 0)
+      const memUsed = Math.max(0, memTotal - memAvailable)
+      const memUsageRaw = memTotal > 0 ? (memUsed / memTotal) * 100 : null
+      const swapTotal = mi.SwapTotal ?? 0
+      const swapFree = mi.SwapFree ?? 0
+      const swapUsed = Math.max(0, swapTotal - swapFree)
+      const swapUsageRaw = swapTotal > 0 ? (swapUsed / swapTotal) * 100 : null
+      let swapInBps = null
+      let swapOutBps = null
+      if (prev.vmstat && raw.vmstat) {
+        const dIn = Math.max(0, (raw.vmstat.pswpin ?? 0) - (prev.vmstat?.pswpin ?? 0))
+        const dOut = Math.max(0, (raw.vmstat.pswpout ?? 0) - (prev.vmstat?.pswpout ?? 0))
+        swapInBps = Math.round((dIn * PAGE_SIZE) / sec)
+        swapOutBps = Math.round((dOut * PAGE_SIZE) / sec)
+      }
+      const cachedBytes = Math.max(
+        0,
+        (mi.Cached ?? 0) + (mi.SReclaimable ?? 0) - (mi.Shmem ?? 0),
+      )
+      const memoryReasons = sortReasons([
+        thresholdReason(memUsageRaw, th.memoryUsage, 'mem.usage', { unit: 'pct' }),
+        swapTotal > 0
+          ? thresholdReason(swapUsageRaw, th.swapUsage, 'mem.swap', { unit: 'pct' })
+          : null,
+      ])
+      memory = {
+        totalBytes: memTotal,
+        usedBytes: memUsed,
+        availableBytes: memAvailable,
+        freeBytes: mi.MemFree ?? 0,
+        cachedBytes,
+        buffersBytes: mi.Buffers ?? 0,
+        standbyCacheBytes: null,
+        modifiedPageListBytes: null,
+        usagePct: round(memUsageRaw, 1),
+        swapTotalBytes: swapTotal,
+        swapUsedBytes: swapUsed,
+        swapFreeBytes: swapFree,
+        swapUsagePct: round(swapUsageRaw, 1),
+        swapSupported: true,
+        swapInBps,
+        swapOutBps,
+        commit: null,
+        psi: raw.psi?.memory || null,
+        status: combineStatus([
+          statusFrom(memUsageRaw, th.memoryUsage),
+          swapTotal > 0 ? statusFrom(swapUsageRaw, th.swapUsage) : null,
+        ]),
+        reasons: memoryReasons,
+        incomplete: hasIncompleteData(memoryReasons),
+      }
     }
 
     // Disks: usage, temperature, I/O
@@ -1424,11 +1580,13 @@ class HostMonitor {
         usagePct == null
           ? null
           : mounts.find((m) => m.usagePct != null && m.usagePct === usagePct) || null
-      const io = computeDiskIo(
-        raw.diskstats.get(disk.name),
-        prev.diskstats?.get(disk.name),
-        elapsedMs,
-      )
+      const io = isWindows
+        ? raw.diskIo?.get(disk.name) || null
+        : computeDiskIo(
+            raw.diskstats.get(disk.name),
+            prev.diskstats?.get(disk.name),
+            elapsedMs,
+          )
       const ioStatus = io
         ? combineStatus([
             statusFrom(io.utilPct, th.diskUtil),
@@ -1437,9 +1595,32 @@ class HostMonitor {
         : 'unknown'
       const hwList = (diskTemps.get(disk.name) || []).slice().sort((a, b) => b.valueC - a.valueC)
       const hwMax = hwList.length ? hwList[0].valueC : null
-      const cache = this.smartCache.get(disk.name)
+      const cache = isWindows ? null : this.smartCache.get(disk.name)
       let temp
-      if (this.cfg.diskTemperature === 'off') {
+      if (isWindows) {
+        if (this.cfg.diskTemperature === 'off') {
+          temp = {
+            valueC: null,
+            status: 'unknown',
+            source: null,
+            error: 'disabled',
+            pending: false,
+            updatedAt: null,
+            sensors: [],
+          }
+        } else {
+          const valueC = disk.temperatureC ?? null
+          temp = {
+            valueC,
+            status: statusFrom(valueC, th.diskTemp),
+            source: valueC != null ? 'windows-storage' : null,
+            error: valueC != null ? null : 'unavailable',
+            pending: false,
+            updatedAt: winHardware?.collectedAt ?? null,
+            sensors: [],
+          }
+        }
+      } else if (this.cfg.diskTemperature === 'off') {
         temp = {
           valueC: null,
           status: 'unknown',
@@ -1481,7 +1662,8 @@ class HostMonitor {
           sensors: hwList,
         }
       }
-      const healthFailed = cache?.health === 'failed'
+      const diskHealth = isWindows ? disk.health || null : cache?.health || null
+      const healthFailed = diskHealth === 'failed'
       const status = combineStatus([
         usageStatus,
         temp.status,
@@ -1530,8 +1712,11 @@ class HostMonitor {
         name: disk.name,
         type: disk.type,
         model: disk.model || cache?.model || null,
-        serial: cache?.serial || null,
-        health: cache?.health || null,
+        serial: cache?.serial || disk.serial || null,
+        health: diskHealth,
+        healthStatus: disk.healthStatus || null,
+        busType: disk.busType || null,
+        firmware: disk.firmware || null,
         sizeBytes: disk.sizeBytes,
         rotational: disk.rotational,
         usagePct,
@@ -1674,9 +1859,9 @@ class HostMonitor {
 
     // GPUs reported by nvidia-smi (asynchronously sampled and cached)
     let gpus = []
-    if (this.cfg.gpuEnabled && this.gpuData && Array.isArray(this.gpuData.gpus)) {
-      gpus = this.gpuData.gpus.map((gpuInfo) => {
-        const target = 'GPU ' + (gpuInfo.index != null ? gpuInfo.index : 0)
+    if (this.cfg.gpuEnabled) {
+      const decorateGpu = (gpuInfo, index, updatedAt) => {
+        const target = 'GPU ' + (gpuInfo.index != null ? gpuInfo.index : index)
         const usageStatus = statusFrom(gpuInfo.usage?.gpuPct, th.gpuUsage)
         const memoryStatus = statusFrom(gpuInfo.memory?.usagePct, th.gpuMemoryUsage)
         const tempStatus = statusFrom(gpuInfo.temperatureC, th.gpuTemp)
@@ -1686,12 +1871,13 @@ class HostMonitor {
           !/^(none|n\/a|no action required|no action needed)$/i.test(recoveryAction)
             ? 'warn'
             : null
+        const memoryReasonCode = gpuInfo.memory?.integrated ? 'gpu.memoryPool' : 'gpu.memory'
         const gpuReasons = sortReasons([
           thresholdReason(gpuInfo.usage?.gpuPct, th.gpuUsage, 'gpu.usage', {
             target,
             unit: 'pct',
           }),
-          thresholdReason(gpuInfo.memory?.usagePct, th.gpuMemoryUsage, 'gpu.memory', {
+          thresholdReason(gpuInfo.memory?.usagePct, th.gpuMemoryUsage, memoryReasonCode, {
             target,
             unit: 'pct',
           }),
@@ -1705,15 +1891,31 @@ class HostMonitor {
         ])
         return {
           ...gpuInfo,
+          index,
           usageStatus,
           memoryStatus,
           tempStatus,
           status: combineStatus([usageStatus, memoryStatus, tempStatus, recoveryStatus]),
-          updatedAt: this.gpuData.at,
+          updatedAt,
           reasons: gpuReasons,
           incomplete: hasIncompleteData(gpuReasons),
         }
-      })
+      }
+      const nvidiaRaw =
+        this.gpuData && Array.isArray(this.gpuData.gpus) ? this.gpuData.gpus : []
+      const genericRaw = isWindows && Array.isArray(raw.gpus) ? raw.gpus : []
+      const nvidiaGpus = nvidiaRaw.map((gpuInfo, index) =>
+        decorateGpu(gpuInfo, index, this.gpuData?.at ?? null),
+      )
+      // nvidia-smi has richer telemetry. When it works, keep its NVIDIA cards
+      // and append only non-NVIDIA adapters from the Windows performance data.
+      const genericExtra = nvidiaGpus.length
+        ? genericRaw.filter((gpuInfo) => gpuInfo.vendor !== 'nvidia')
+        : genericRaw
+      const genericGpus = genericExtra.map((gpuInfo, index) =>
+        decorateGpu(gpuInfo, nvidiaGpus.length + index, now),
+      )
+      gpus = [...nvidiaGpus, ...genericGpus]
     }
     const gpuProcesses = []
     for (const gpuInfo of gpus) {
@@ -1749,6 +1951,9 @@ class HostMonitor {
       return values.length ? values.reduce((a, b) => a + b, 0) : null
     }
     const gpuPending = Boolean(this.gpuPending && !gpus.length)
+    const vendorSet = [...new Set(gpus.map((g) => g.vendor).filter(Boolean))]
+    const gpuVendor =
+      vendorSet.length === 0 ? null : vendorSet.length === 1 ? vendorSet[0] : 'mixed'
     const gpuReasons = !this.cfg.gpuEnabled
       ? []
       : gpus.length
@@ -1760,12 +1965,20 @@ class HostMonitor {
       enabled: this.cfg.gpuEnabled,
       available: gpus.length > 0,
       count: gpus.length,
-      vendor: gpus.length ? 'nvidia' : null,
-      updatedAt: this.gpuData?.at ?? null,
-      error: this.gpuError || null,
+      vendor: gpuVendor,
+      updatedAt: maxOf(gpus, (g) => g.updatedAt),
+      error: gpus.length ? null : this.gpuError || raw.windowsErrors?.[0] || null,
       pending: gpuPending,
-      driverVersion: this.gpuData?.driverVersion || null,
-      name: gpus.length === 1 ? gpus[0].name : gpus.length > 1 ? `${gpus.length} × ${gpus[0].name}` : null,
+      driverVersion:
+        this.gpuData?.driverVersion || gpus.map((g) => g.driverVersion).find(Boolean) || null,
+      name:
+        gpus.length === 1
+          ? gpus[0].name
+          : gpus.length > 1
+            ? gpuVendor === 'mixed'
+              ? gpus.map((g) => g.name).filter(Boolean).join(' + ')
+              : `${gpus.length} × ${gpus[0].name}`
+            : null,
       usagePct: maxOf(gpus, (g) => g.usage?.gpuPct),
       memory: {
         totalBytes: gpuMemTotalBytes,
@@ -1779,10 +1992,8 @@ class HostMonitor {
         pcieTxBps: sumKnown(gpus, (g) => g.io?.pcieTxBps),
       },
       load: {
-        processCount: gpuProcesses.length,
-        processMemoryBytes: gpuProcesses.length
-          ? gpuProcesses.reduce((sum, p) => sum + (p.memoryBytes || 0), 0)
-          : 0,
+        processCount: sumKnown(gpus, (g) => g.load?.processCount),
+        processMemoryBytes: sumKnown(gpus, (g) => g.load?.processMemoryBytes),
         processes: gpuProcesses,
         encoderPct: maxOf(gpus, (g) => g.usage?.encoderPct),
         decoderPct: maxOf(gpus, (g) => g.usage?.decoderPct),
@@ -1856,8 +2067,11 @@ class HostMonitor {
     return {
       ready: true,
       generatedAt: now,
+      platform: isWindows ? 'win32' : 'linux',
       host: {
         ...this.hostInfo,
+        osName: winHardware?.os?.caption || this.hostInfo?.osName || null,
+        kernel: winHardware?.os?.version || this.hostInfo?.kernel || null,
         uptimeSec: raw.uptimeSec,
         bootAt: now - raw.uptimeSec * 1000,
       },
@@ -1870,6 +2084,7 @@ class HostMonitor {
       network,
       gpus,
       gpu,
+      hardware: isWindows ? winHardware : null,
       otherTemps,
       overallStatus,
       overallReasons,
@@ -1885,6 +2100,7 @@ class HostMonitor {
         data: {
           ready: false,
           generatedAt: Date.now(),
+          platform: this.platform === 'win32' ? 'win32' : 'linux',
           host: this.hostInfo || {
             hostname: os.hostname(),
             osName: readOsName(),
@@ -1897,6 +2113,7 @@ class HostMonitor {
             bootAt: Date.now() - Math.round(os.uptime()) * 1000,
           },
           ui: this.uiConfig(),
+          hardware: null,
           intervalMs: this.cfg.intervalMs,
           historyWindowSec: this.historyWindowSec(),
         },
