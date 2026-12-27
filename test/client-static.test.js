@@ -4,7 +4,7 @@ import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 
 const clientPath = new URL('../client.js', import.meta.url)
-const source = readFileSync(clientPath, 'utf8').replace(/\r\n/g, '\n').replace(/\r\n/g, '\n')
+const source = readFileSync(clientPath, 'utf8').replace(/\r\n/g, '\n')
 
 function dictionaryBlock(lang) {
   const startMarker = `      ${lang}: {`
@@ -145,6 +145,66 @@ test('GPU cards collapse only for multiple GPUs and expose an accessible toggle'
   assert.equal(en['gpu.collapse'], 'Collapse')
   assert.equal(ru['gpu.expandAll'], 'Показать всё')
   assert.equal(ru['gpu.collapse'], 'Свернуть')
+})
+
+test('compact sidebar status exposes GPU VRAM usage ratio and degrades when unavailable', () => {
+  const helperStart = source.indexOf('function sidebarGpuMemoryPct')
+  const compactStart = source.indexOf('function CompactBar', helperStart)
+  const compactEnd = source.indexOf('function SidebarStatus', compactStart)
+  const sidebarEnd = source.indexOf('function PanelIcon', compactEnd)
+  assert.notEqual(helperStart, -1)
+  assert.notEqual(compactStart, -1)
+  assert.notEqual(compactEnd, -1)
+  assert.notEqual(sidebarEnd, -1)
+
+  const helper = vm.runInNewContext(
+    `${source.slice(helperStart, compactStart)}; ({ sidebarGpuMemoryPct })`,
+  )
+  assert.equal(helper.sidebarGpuMemoryPct({ gpu: { available: true, memory: { usagePct: 37.5 } } }), 37.5)
+  assert.equal(helper.sidebarGpuMemoryPct({ gpu: { available: true, memory: { usagePct: 0 } } }), 0)
+  assert.equal(helper.sidebarGpuMemoryPct({ gpu: { available: false, memory: { usagePct: 50 } } }), null)
+  assert.equal(helper.sidebarGpuMemoryPct({ gpu: { available: true, enabled: false, memory: { usagePct: 50 } } }), null)
+  assert.equal(helper.sidebarGpuMemoryPct({ gpu: { available: true, memory: { usagePct: null } } }), null)
+
+  const compact = source.slice(compactStart, compactEnd)
+  const sidebar = source.slice(compactEnd, sidebarEnd)
+  assert.match(compact, /const gpuMemoryPct = sidebarGpuMemoryPct\(snap\)/)
+  assert.match(compact, /key: 'vram'/)
+  assert.match(compact, /t\('bar\.vram'\)/)
+  assert.match(compact, /fmtPct\(lang, gpuMemoryPct, 0\)/)
+  assert.match(sidebar, /const gpuMemoryPct = sidebarGpuMemoryPct\(snap\)/)
+  assert.match(
+    sidebar,
+    /\(gpuMemoryPct != null \? ' · ' \+ t\('bar\.vram'\) \+ ' ' \+ fmtPct\(lang, gpuMemoryPct, 0\) : ''\)/,
+  )
+  assert.match(sidebar, /'aria-label': accessibleLabel/)
+
+  const zh = parseDictionary('zh')
+  const en = parseDictionary('en')
+  const ru = parseDictionary('ru')
+  assert.equal(zh['bar.vram'], '显存')
+  assert.equal(en['bar.vram'], 'VRAM')
+  assert.equal(ru['bar.vram'], 'VRAM')
+})
+
+test('disk and interface headings keep their names visible by shrinking the status column first', () => {
+  const diskHead = source.indexOf('.hm-disk-head {')
+  const diskRule = source.slice(diskHead, source.indexOf('\n', diskHead))
+  assert.match(diskRule, /display: flex/)
+  assert.match(diskRule, /justify-content: space-between/)
+
+  const statusRule =
+    /\.hm-disk-head > \.hm-status,\s*\.hm-iface-head > \.hm-status \{ flex: 1 1 0; min-width: 0; max-width: 100%; \}/
+  assert.match(source, statusRule)
+
+  // Disk names are short (disk0..diskN) and must not collapse to "d..." when
+  // a long status reason sits beside them; long GPU names remain shrinkable.
+  const diskNameStart = source.indexOf('.hm-disk-name {')
+  const diskNameRule = source.slice(diskNameStart, source.indexOf('\n', diskNameStart))
+  assert.match(diskNameRule, /display: flex/)
+  assert.match(diskNameRule, /min-width: 0/)
+  assert.doesNotMatch(diskNameRule, /flex:\s*0\s+0\s+auto/)
+  assert.match(source, /h\('span', \{ className: 'hm-mono' \}, disk\.name\)/)
 })
 
 test('MITNC-1.0 license text, copyright holder, notice and package metadata are present', () => {

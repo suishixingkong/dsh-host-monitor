@@ -3492,13 +3492,6 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'hm-root' }, h('div', { className: 'hm-page' }, header, body))
     }
 
-    function sidebarGpuMemoryPct(snap) {
-      const gpu = snap && snap.gpu
-      if (!gpu || gpu.enabled === false || gpu.available !== true) return null
-      const value = gpu.memory ? gpu.memory.usagePct : null
-      return value != null && Number.isFinite(Number(value)) ? Number(value) : null
-    }
-
     function CompactBar({ ctx }) {
       const lang = useLang()
       const t = makeT(lang)
@@ -3520,6 +3513,7 @@ window.__ModuleLoader__.load({
         const cpu = snap.cpu
         const memory = snap.memory
         const gpu = snap.gpu
+        const gpuMemoryPct = sidebarGpuMemoryPct(snap)
         const disks = snap.disks || []
         const net = snap.network || {}
         const netRx = net.totals ? net.totals.rxBps : null
@@ -3538,6 +3532,15 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'hm-bar-v' }, fmtPct(lang, gpu.usagePct, 0)),
               )
             : null
+        const vramItem =
+          gpuMemoryPct != null
+            ? h(
+                'span',
+                { className: 'hm-bar-item', key: 'vram' },
+                h('span', { className: 'hm-bar-k' }, t('bar.vram')),
+                h('span', { className: 'hm-bar-v' }, fmtPct(lang, gpuMemoryPct, 0)),
+              )
+            : null
         const itemList = [
           h(
             'span',
@@ -3552,6 +3555,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'hm-bar-v' }, fmtPct(lang, memory.usagePct, 0)),
           ),
           gpuItem,
+          vramItem,
         ]
         if (cpu.temperatureC != null) {
           itemList.push(
@@ -3649,13 +3653,15 @@ window.__ModuleLoader__.load({
           // ignore navigation failure
         }
       }
+      const gpuMemoryPct = sidebarGpuMemoryPct(snap)
       const liveValues =
         'CPU ' +
         fmtPct(lang, snap && snap.cpu ? snap.cpu.usagePct : null, 0) +
         ' · ' +
         t('bar.ram') +
         ' ' +
-        fmtPct(lang, snap && snap.memory ? snap.memory.usagePct : null, 0)
+        fmtPct(lang, snap && snap.memory ? snap.memory.usagePct : null, 0) +
+        (gpuMemoryPct != null ? ' · ' + t('bar.vram') + ' ' + fmtPct(lang, gpuMemoryPct, 0) : '')
       let dotStatus = 'unknown'
       let label = um.error ? t('bar.noData') : t('loadingShort')
       let statusText = ''
