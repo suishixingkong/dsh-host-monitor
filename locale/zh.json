@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "主机监控",
+    "description": "在左侧边栏的主机监控页和紧凑状态入口中显示 CPU、内存、GPU、磁盘、网络状态，以及 Windows 硬件清单（处理器、主板、BIOS、内存条、显卡、硬盘、网卡）。Linux 读取 /proc、/sys，可选调用 smartctl 与 nvidia-smi；Windows 使用系统自带的 PowerShell 5.1（CIM/WMI、DXGI、性能计数器）、Node API 及可选的 nvidia-smi，支持 Intel、AMD、NVIDIA 等显卡。只读采集，默认每 2 秒采样一次，在内存中保留约 10 分钟历史。支持中文、俄语和英语。"
+  }
+}
