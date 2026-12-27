@@ -229,7 +229,15 @@ function Get-DxgiAdapters {
   return @{ adapters = $out; error = $errorText }
 }
 
+# Native fallbacks for hosts with a missing/broken WMI repository. Helpers
+# above are reused by the fallback implementation.
+. (Join-Path $PSScriptRoot 'windows-fallback.ps1')
+
 function Get-Inventory {
+  $cimAvailable = $true
+  try { $null = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop } catch { $cimAvailable = $false }
+  if (-not $cimAvailable) { return Get-NativeInventory }
+
   $errors = @()
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
@@ -546,7 +554,7 @@ function Get-Inventory {
   return $inventory
 }
 
-function Get-Sample {
+function Get-CimSample {
   $errors = @()
   $diskPerf = @()
   try {
@@ -692,8 +700,16 @@ function Get-Sample {
   }
 }
 
+function Get-Sample {
+  $nativeSample = Get-NativeSample
+  if ($null -ne $nativeSample) { return $nativeSample }
+  return Get-CimSample
+}
+
 $script:ThermalDisabled = $false
+$script:DxgiAdapterCount = 0
 $cachedInventory = Get-Inventory
+$script:DxgiAdapterCount = @($cachedInventory.dxgiAdapters | Where-Object { $_ }).Count
 Write-JsonLine -Type 'inventory' -Data $cachedInventory
 if ($InventoryOnly) { exit 0 }
 $lastInventoryAt = [DateTime]::UtcNow
@@ -703,6 +719,7 @@ while ($true) {
   $now = [DateTime]::UtcNow
   if (($now - $lastInventoryAt).TotalMilliseconds -ge $InventoryIntervalMs) {
     $cachedInventory = Get-Inventory
+    $script:DxgiAdapterCount = @($cachedInventory.dxgiAdapters | Where-Object { $_ }).Count
     Write-JsonLine -Type 'inventory' -Data $cachedInventory
     $lastInventoryAt = [DateTime]::UtcNow
   }

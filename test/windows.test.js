@@ -26,6 +26,7 @@ import {
   buildWindowsRaw,
 } from '../lib/windows.js'
 import { internals } from '../index.js'
+import { buildSmbiosFixture } from '../test-support/smbios-fixture.js'
 
 const { HostMonitor, normalizeConfig, parseNvidiaSmi } = internals
 const MIB = 1024 ** 2
@@ -380,6 +381,108 @@ test('normalizeWindowsInventory maps modules, controllers, disks and adapters', 
   assert.equal(hardware.networkAdapters[0].mac, 'aa:bb:cc:dd:ee:01')
   assert.equal(hardware.networkAdapters[0].virtual, false)
   assert.equal(hardware.networkAdapters[2].virtual, true)
+})
+
+test('normalizeWindowsInventory merges WMI-free SMBIOS inventory and sorts disks by index', () => {
+  const raw = {
+    collectedAt: 1700000000000,
+    os: { caption: 'Windows 10 Test', version: '10.0.19044', build: '19044', architecture: '64-bit' },
+    computer: { manufacturer: 'Registry OEM', model: null, totalPhysicalMemoryBytes: null },
+    enclosure: { serialNumber: null, chassisTypes: [] },
+    cpu: {
+      name: 'Fixture CPU @ 2.50GHz',
+      manufacturer: 'Intel',
+      sockets: null,
+      physicalCores: null,
+      logicalProcessors: 16,
+      maxClockMHz: null,
+      l2CacheKB: null,
+      l3CacheKB: null,
+      architectureCode: 9,
+      processors: [
+        {
+          name: 'Fixture CPU @ 2.50GHz',
+          manufacturer: 'Intel',
+          currentClockMHz: 2499,
+          logicalProcessors: 16,
+        },
+      ],
+    },
+    baseBoard: { manufacturer: 'PANSHI', product: 'X99', version: 'V9.0', serialNumber: null },
+    bios: {
+      manufacturer: 'American Megatrends Inc.',
+      smbiosVersion: '2.7.1',
+      version: '2.7.1',
+      releaseDate: '01/02/2025',
+    },
+    memoryModules: [],
+    videoControllers: [
+      {
+        name: 'Fixture GPU',
+        vendor: 'Fixture',
+        pnpDeviceId: 'PCI\\VEN_TEST&DEV_GPU',
+        physical: true,
+        virtual: false,
+      },
+    ],
+    dxgiAdapters: [],
+    smbiosBase64: buildSmbiosFixture().toString('base64'),
+    disks: [
+      {
+        index: 2,
+        name: 'disk2',
+        model: 'Third Disk',
+        busType: 'NVMe',
+        type: 'nvme',
+        sizeBytes: 256 * GIB,
+        mounts: [{ device: 'C:', mountPoint: 'C:\\', fsType: 'NTFS', volumeName: 'System' }],
+      },
+      {
+        index: 0,
+        name: 'disk0',
+        model: 'First Disk',
+        busType: 'SATA',
+        type: 'disk',
+        sizeBytes: 512 * GIB,
+        mounts: [{ device: 'D:', mountPoint: 'D:\\', fsType: 'NTFS', volumeName: 'Data' }],
+      },
+    ],
+    networkAdapters: [
+      {
+        name: 'Ethernet',
+        description: 'Fixture NIC',
+        mac: 'AA-BB-CC-DD-EE-FF',
+        state: 'up',
+        carrier: 1,
+        speedMbps: 1000,
+        virtual: false,
+      },
+    ],
+    errors: [],
+  }
+  const hardware = normalizeWindowsInventory(raw)
+  assert.deepEqual(hardware.errors, [])
+  assert.equal(hardware.os.caption, 'Windows 10 Test')
+  assert.equal(hardware.cpu.sockets, 1)
+  assert.equal(hardware.cpu.physicalCores, 8)
+  assert.equal(hardware.cpu.logicalProcessors, 16)
+  assert.equal(hardware.cpu.maxClockMHz, 4000)
+  assert.equal(hardware.cpu.l2CacheKB, 2048)
+  assert.equal(hardware.cpu.l3CacheKB, 9216)
+  assert.equal(hardware.cpu.processors[0].socket, 'SOCKET 0')
+  assert.equal(hardware.cpu.architecture, 'x64')
+  assert.equal(hardware.bios.version, '2.7.1')
+  assert.equal(hardware.motherboard.manufacturer, 'PANSHI')
+  assert.equal(hardware.memory.moduleCount, 2)
+  assert.equal(hardware.memory.totalBytes, 32 * GIB)
+  assert.equal(hardware.memory.modules[0].type, 'DDR4')
+  assert.equal(hardware.memory.modules[0].formFactor, 'DIMM')
+  assert.equal(hardware.memory.modules[0].configuredClockSpeedMHz, 2933)
+  assert.equal(hardware.system.chassis, 'Desktop')
+  assert.deepEqual(hardware.disks.map((disk) => disk.index), [0, 2])
+  assert.equal(hardware.disks[0].model, 'First Disk')
+  assert.equal(hardware.videoControllers.length, 1)
+  assert.equal(hardware.networkAdapters[0].mac, 'aa:bb:cc:dd:ee:ff')
 })
 
 test('Node CPU and frequency fixtures become aggregate and per-core counters', () => {
