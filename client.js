@@ -284,7 +284,7 @@ window.__ModuleLoader__.load({
         'hw.driverDate': 'Дата драйвера',
       },
       zh: {
-        'menu.title': '硬件监控',
+        'menu.title': '主机监控',
         'panel.title': '主机监控',
         'page.title': '主机监控',
         loading: '正在加载监控指标…',

@@ -10,7 +10,7 @@ DeepSeek Harness Web UI 的宿主机资源监控插件。它在左侧边栏提�
 
 ## 功能
 
-- **监控页面**（左侧菜单 `硬件监控`）：
+- **监控页面**（左侧菜单 `主机监控`）：
   - CPU、内存、GPU、磁盘、网络汇总卡片、状态阈值、原因弹层与历史曲线。
   - **处理器**：总体与每个逻辑核使用率、频率、核心数；Linux 额外显示负载均值、温度与 user/system/iowait 等分布；Windows 在硬件面板中显示处理器详细规格。
   - **内存**：已用、可用、空闲、缓存。Linux 显示 Swap 与换入/换出速率；Windows 显示提交内存（物理内存 + 页面文件，Committed Bytes / Commit Limit）、备用缓存、空闲/零页列表替代 Linux Swap 指标。
@@ -54,7 +54,7 @@ DeepSeek Harness Web UI 的宿主机资源监控插件。它在左侧边栏提�
 
 1. 打开 DSH Web UI → **插件（Plugins）** → **添加插件（Add plugin）**。
 2. 选择本仓库目录（包含 `package.json` 的 `dsh-host-monitor` 文件夹）作为本地插件目录。
-3. 安装并启用插件，若侧边栏尚未出现 `硬件监控` 可刷新页面。
+3. 安装并启用插件，若侧边栏尚未出现 `主机监控` 可刷新页面。
 4. 插件直接从本地目录加载，无需 `pnpm install` 或构建。修改 `index.js`、`client.js` 或 `lib/` 后需重新加载 DSH profile 或重启 DSH。
 
 ## 配置
