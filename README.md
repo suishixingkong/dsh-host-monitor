@@ -1,56 +1,59 @@
-# DSH Host Monitor
+# DSH Host Monitor — Windows + Linux
 
-Host resource monitor for the DeepSeek Harness Web UI: CPU, memory, GPUs, disks and network — status, usage, I/O, load average and temperature. It adds a dedicated page to the left sidebar and a compact live status bar at the bottom of the window.
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-[Русская версия](#русская-версия)
+Host resource monitor for the DeepSeek Harness Web UI. It shows CPU, memory, GPU, disk and network state in a dedicated sidebar page and a compact bottom bar. This fork keeps the original Linux implementation and adds a native, read-only Windows backend plus a hardware inventory panel.
+
+Based on [`rusrisotto/dsh-host-monitor`](https://github.com/rusrisotto/dsh-host-monitor) (upstream MIT, Copyright (c) 2026 rusrisotto; preserved in [NOTICE](NOTICE)). This modified edition is distributed under **MITNC-1.0 (MIT + NO CLAUDE)** — see [LICENSE](LICENSE). The upstream GitHub installer still points at the Linux-only version; install this checkout from its local directory to use Windows support.
+
+[Русская версия](#русская-версия) · [中文说明](README.zh-CN.md)
 
 ## Features
 
-- **DSH-host monitor** page in the left sidebar (uses the full available width and adapts to the window size):
+- **Host Monitor page** in the left sidebar (full width, responsive):
   - summary cards for CPU, RAM, GPU, disks and network with status, usage and sparkline;
-  - status explanations: click a Warning / Critical / No data badge — or the page-level Status badge — to see the metric, current value and threshold, or why the data is unavailable; a section with incomplete data keeps its computed status and is marked `some data unavailable`;
-  - processor: usage, frequency, load average, temperature (`Tctl` / `Tccd1`), per-core utilization;
-  - memory: used, available, cache, free, swap and swap in/out;
-  - GPU: per-card status, usage, VRAM used/total/free, temperature, power draw/limit, fan, clocks, PCIe generation/width, PCIe RX/TX throughput, memory-bus utilization, encoder/decoder/JPEG/OFA utilization and running compute processes (NVIDIA via `nvidia-smi`);
-  - disks: model, type, temperature and source (`hwmon` / `smartctl` / `—`), mount points, space usage, read/write throughput, IOPS, latency, busy time;
-  - network: interfaces, addresses, speed/MTU, RX/TX, link utilization, errors and drops;
-  - 10-minute history charts: CPU/RAM, GPU usage/VRAM, GPU PCIe RX/TX, temperature (CPU/disks/GPU), network RX/TX, disk read/write.
-- **Compact bottom bar**: host name, CPU, RAM, GPU usage, temperature, load average, network and disk throughput. Click it to open the monitor page.
-- **Languages**: Russian and English, following the web interface language.
-- **Read-only**: reads `/proc`, `/sys`, `/proc/net/dev`, `/etc/os-release` and other system files; HDD temperature via `smartctl` and GPU metrics via `nvidia-smi -q` are optional. Nothing is written to disk and nothing is sent over the network.
-- **Sampling**: every 2 seconds; 300 history points (about 10 minutes) are kept in memory.
-- No external npm dependencies.
-
-## Statuses and reasons
-
-A badge shows one of four states: **OK**, **Warning**, **Critical** or **No data**. Click a section badge or the page-level **Status** badge to open the status details popover: it lists the metric, the current value and the threshold that was crossed, or explains why the data is missing — for example a disk in standby, an interface with unknown speed or state, or a permission error.
-
-Summary cards also show the main reason directly under the value and `N more` when there are additional reasons. If only part of a section is unavailable, the section keeps its OK/Warning/Critical status and displays `some data unavailable`; the details popover still lists the unavailable items.
+  - clickable status details explaining thresholds and missing data; partially unavailable sections keep their computed status and are marked `some data unavailable`;
+  - **processor**: aggregate and per-logical-core usage, OS-reported frequency, core count. Linux adds load average, temperature and user/system/iowait/steal/idle breakdown; Windows adds detailed processor information in the hardware inventory;
+  - **memory**: used, available, free and cache. Linux shows swap usage and swap-in/out rates; Windows shows commit charge (physical RAM + page file), standby cache and free/zero page list instead of Linux swap metrics;
+  - **GPU**: NVIDIA cards via `nvidia-smi` on both platforms (usage, VRAM, temperature, power, fan, clocks, PCIe link/throughput, memory-bus load, codec engines and processes). On Windows, Intel/AMD/other GPUs are also shown through DXGI + Windows GPU performance counters: utilization, dedicated/shared GPU memory, integrated-GPU memory pool (labeled `GPU memory (dedicated + shared)`, not VRAM) and VideoDecode/VideoEncode activity. When `nvidia-smi` works, NVIDIA cards come from it and non-NVIDIA adapters are appended without duplicates;
+  - **disks**: physical model, type, size, health, volumes/mount points, usage, read/write rate, IOPS, latency and busy time. Windows also shows bus type and firmware;
+  - **network**: interfaces, addresses, speed/MTU/MAC, RX/TX rates, packet rates, link utilization, errors and drops. On Windows, connected physical adapters are selected by default; virtual adapters can be enabled with `includeVirtualInterfaces: true` or listed explicitly;
+  - **hardware inventory (Windows)**: computer manufacturer/model/chassis/OS, detailed CPU, motherboard and BIOS, installed memory modules (locator, capacity, type, rated/configured speed, form factor, part number), physical and virtual display adapters, physical disks (bus, firmware, health, volumes) and physical network adapters; virtual network adapters and virtual display drivers are summarized separately;
+  - **history**: in-memory charts for CPU/RAM, GPU usage/VRAM, network, disk I/O, and—when sensors expose them—temperatures and GPU PCIe traffic. Empty temperature or GPU-PCIe charts are omitted on Windows machines that do not expose those metrics.
+- **Compact status access**: when the single `shell.bottom` slot is free, a full-width bottom bar shows host name, CPU, RAM, GPU (when available), temperature/load average (when available), network and disk throughput. On DSH builds where another plugin already occupies `shell.bottom` (for example `experimental-inspector`), the monitor never shadows it; it instead registers a compact CPU/RAM status button beside Settings at the sidebar foot. Both open the monitor page when clicked.
+- **Languages**: Chinese (简体中文), Russian and English, following the Web UI language. Plugin manager metadata is available in Chinese, English and Russian under `locale/`.
+- **Read-only**: no telemetry, no network requests, no configuration writes. Linux reads `/proc`, `/sys` and optionally invokes `nvidia-smi`/`smartctl`. Windows runs the bundled read-only PowerShell helper (`lib/windows-collector.ps1`) and optionally `nvidia-smi.exe`.
+- **Sampling**: every 2 seconds by default; 300 history points (about 10 minutes) kept in memory. The Windows inventory is refreshed every 60 seconds by default.
+- **No npm dependencies**; no build step. `index.js`, `client.js` and `lib/` are loaded directly.
 
 ## Requirements
 
-- DSH with the Web UI profile on Linux (`/proc` and `/sys` are required).
-- Optional: `smartmontools` and a `sudo` rule for HDD temperatures through `smartctl`.
-- Optional: an NVIDIA driver with `nvidia-smi` in `PATH` for GPU monitoring. Without it the plugin still works and reports the GPU as unavailable (or disable the section with `gpuEnabled: false`). AMD/Intel GPUs are not supported yet.
+- DSH with the Web UI profile. Tested with DSH `0.3.0-rc.3` (Windows 11 24H2/25H2-class build, Node 24) and the original Linux code path.
+- **Linux**: `/proc` and `/sys`; optional `smartmontools` for HDD temperatures; optional NVIDIA driver/`nvidia-smi`.
+- **Windows 10/11**: built-in Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) with the inbox CIM/WMI cmdlets (`Get-CimInstance`, `Get-PhysicalDisk`, `Get-NetAdapter`, `Get-NetAdapterStatistics`, `Get-StorageReliabilityCounter`) and .NET Framework C# compiler used by `Add-Type` for the DXGI probe.
+  - Administrator rights are normally **not** required for CPU, memory, GPU counters, disk performance or network statistics.
+  - Optional: an NVIDIA driver with `nvidia-smi.exe` (looked up automatically in `System32` when the default `nvidia-smi` is configured) for rich NVIDIA telemetry.
+  - Windows without WDDM GPU performance-counter classes or with `Add-Type` disabled still gets the rest of the monitor; GPU cards may appear in the hardware inventory with telemetry marked unavailable.
+- Windows PowerShell is part of Windows; nothing needs to be installed via npm or pip.
 
 ## Install
 
-### From the plugin catalog
+### Local checkout (recommended for this fork)
 
-After the plugin is listed in your DSH plugin catalog, open its card and install it.
+1. Open the DSH Web UI → **Plugins** → **Add plugin**.
+2. Choose the local directory of this checkout (`dsh-host-monitor/`, the directory containing `package.json`).
+3. Enable the plugin, refresh the page if the sidebar item is not visible yet.
+4. Open **DSH-host monitor** in the sidebar.
 
-### Directly from GitHub
+The plugin manager registers the bundle from `cordis.patch.yml`; external npm dependencies are not needed. Because the plugin is loaded directly from this directory, edits to `index.js`, `client.js` or `lib/` take effect after a DSH profile reload/restart.
 
-1. Open the DSH Web UI.
-2. Go to **Plugins** → **Add plugin**.
-3. Enter `https://github.com/rusrisotto/dsh-host-monitor`, install and enable the plugin.
-4. Refresh the page if the new menu item is not shown yet.
+### From source / Git
 
-The plugin manager installs the bundle and enables it automatically. For a local checkout, install the directory itself through **Add plugin** → local path.
+Clone this modified repository (or the upstream repository if you only need Linux), then install the clone's directory as above. `lib/windows-collector.ps1` and `lib/windows.js` must be present next to `index.js`.
 
 ## Configuration
 
-The defaults are declared by the bundle. To override them, add a row with the same Loader id (`host-monitor`) to the active profile's `cordis.patch.yml`. The override replaces the complete `config`, so keep every value you want to set:
+The bundle defaults are:
 
 ```yaml
 - id: host-monitor
@@ -65,35 +68,80 @@ The defaults are declared by the bundle. To override them, add a row with the sa
     gpuEnabled: true
     gpuCommand: nvidia-smi
     gpuIntervalMs: 2000
+    inventoryIntervalMs: 60000
 ```
+
+To override, add a row with the same Loader id (`host-monitor`) to the active profile's `cordis.patch.yml`. The override replaces the complete `config`, so keep every value you want to set.
 
 | Key | Default | Description |
 | --- | --- | --- |
 | `intervalMs` | `2000` | Sampling interval in ms (500–60000) |
 | `historyPoints` | `300` | Number of history points kept in memory (10–3600) |
-| `diskTemperature` | `auto` | `auto` (hwmon, then smartctl), `hwmon`, `smartctl`, `off` |
-| `smartctlCommand` | `smartctl` | Path to `smartctl` |
-| `smartctlViaSudo` | `false` | Run `smartctl` through `sudo -n` |
-| `smartctlIntervalMs` | `30000` | How often to poll `smartctl` for HDDs, in ms (5000–3600000) |
-| `smartctlDeviceType` | `""` | `-d` argument for `smartctl` (for example `sat` or `megaraid,0`) |
+| `inventoryIntervalMs` | `60000` | Windows hardware inventory refresh interval in ms (5000–3600000) |
+| `diskTemperature` | `auto` | Linux: `auto` (hwmon, then smartctl), `hwmon`, `smartctl`, `off`. Windows: `auto` reads optional Storage reliability temperature; `off` disables it |
+| `smartctlCommand` | `smartctl` | Linux path to `smartctl` |
+| `smartctlViaSudo` | `false` | Linux: run `smartctl` through `sudo -n` |
+| `smartctlIntervalMs` | `30000` | Linux HDD polling interval in ms (5000–3600000) |
+| `smartctlDeviceType` | `""` | Linux `-d` argument for `smartctl` |
 | `compactBar` | `true` | Show the compact bottom bar |
-| `gpuEnabled` | `true` | Collect and show NVIDIA GPU metrics |
+| `gpuEnabled` | `true` | Collect and show GPU metrics (NVIDIA via nvidia-smi on Linux; NVIDIA + generic WDDM GPUs on Windows) |
 | `gpuCommand` | `nvidia-smi` | Path to `nvidia-smi` |
 | `gpuIntervalMs` | `2000` | How often to poll `nvidia-smi`, in ms (1000–60000) |
-| `includeVirtualInterfaces` | `false` | Show virtual interfaces (veth, docker, etc.) |
-| `mounts` | `auto` | List of mount points to display, or `auto` |
-| `interfaces` | `auto` | List of network interfaces to display, or `auto` |
+| `windowsPowerShellCommand` | auto | Optional explicit path/name for Windows PowerShell. Default resolves `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` |
+| `includeVirtualInterfaces` | `false` | Linux and Windows: include virtual network adapters |
+| `mounts` | `auto` | List of mount points to display (`/home` on Linux, `C:\` or `D:\data` on Windows), or `auto` |
+| `interfaces` | `auto` | List of network interface names to display, or `auto` |
 | `thresholds` | built-in | Status thresholds: `[warn, crit]` per metric |
 
-The built-in thresholds are `cpuUsage: [80, 92]`, `memoryUsage: [80, 90]`, `swapUsage: [80, 95]`, `cpuTemp: [80, 90]`, `gpuUsage: [85, 95]`, `gpuMemoryUsage: [85, 95]`, `gpuTemp: [80, 90]`, `diskUsage: [80, 90]`, `diskTemp: [55, 70]`, `diskAwaitMs: [50, 200]`, `diskUtil: [85, 97]`, `netUtil: [80, 95]`.
+Built-in thresholds: `cpuUsage: [80, 92]`, `memoryUsage: [80, 90]`, `swapUsage: [80, 95]`, `commitUsage: [80, 95]`, `cpuTemp: [80, 90]`, `gpuUsage: [85, 95]`, `gpuMemoryUsage: [85, 95]`, `gpuTemp: [80, 90]`, `diskUsage: [80, 90]`, `diskTemp: [55, 70]`, `diskAwaitMs: [50, 200]`, `diskUtil: [85, 97]`, `netUtil: [80, 95]`.
+
+`commitUsage` applies to Windows commit charge. `gpuCommand` applies to `nvidia-smi` on both platforms.
 
 ## GPU monitoring
 
-GPU metrics are collected by running `nvidia-smi -q` (read-only) every `gpuIntervalMs` milliseconds; results are parsed and cached between polls. Each NVIDIA card gets its own card with status, GPU usage, VRAM, temperature, power, fan, clocks, PCIe link and throughput, memory-bus utilization, codec/JPEG/OFA engines and process list. The summary card and compact bar use the maximum GPU usage across cards; history stores per-snapshot GPU usage, VRAM usage, temperature and PCIe RX/TX.
+### NVIDIA via nvidia-smi (Linux and Windows)
 
-If `nvidia-smi` is missing, has no permission or reports no NVIDIA GPU, the GPU section shows a clear unavailable/no-GPU error and the rest of the plugin keeps working. Errors are retried slowly (about once per minute). To disable GPU collection completely, set `gpuEnabled: false`.
+GPU metrics are sampled with `nvidia-smi -q` (read-only) every `gpuIntervalMs` milliseconds and cached between polls. Each NVIDIA card gets its own card. On Windows, when `nvidia-smi` is missing, has no permission, or reports no NVIDIA GPU, non-NVIDIA GPUs still come from the generic Windows path, and generic NVIDIA telemetry is used if DXGI reports one. Errors are retried slowly (about once per minute). Set `gpuEnabled: false` to disable GPU collection completely.
 
-## HDD temperature via smartctl
+### Generic Windows GPUs (Intel, AMD, Qualcomm, other WDDM drivers)
+
+`lib/windows-collector.ps1` calls DXGI (via a small inline C# helper compiled once with `Add-Type`) to enumerate non-software adapters and read real dedicated/shared memory limits and LUIDs. It then samples:
+
+- `Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine` — per-process/per-engine utilization, aggregated by adapter LUID and engine type; overall GPU usage is the busiest engine;
+- `Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory` — dedicated and shared memory usage.
+
+For integrated GPUs (for example Intel UHD with a 128 MiB dedicated region), the main reported pool is dedicated + shared system memory and is labeled `GPU memory (dedicated + shared)` rather than VRAM; the card also shows dedicated and shared usage and their limits separately. `gpuMemoryUsage` thresholds apply to this reported pool on integrated GPUs; on discrete/NVIDIA cards they apply to dedicated VRAM. The generic path does **not** expose GPU temperature, fan, power draw, core/memory clocks, PCIe link or RX/TX throughput, memory-controller busy percentage, or per-process GPU process names. Those values are omitted or shown as unavailable rather than estimated. If only WMI video-controller inventory is available, cards are listed with telemetry marked unavailable.
+
+The older Linux limitation still applies: without `nvidia-smi`, Linux AMD/Intel GPUs are not monitored.
+
+## Windows data sources and limits
+
+| Area | Windows source | Notes |
+| --- | --- | --- |
+| CPU usage, per-logical-core | Node `os.cpus()` deltas | Same per-core bar grid as Linux; 12 logical CPUs on the test machine |
+| CPU inventory (model, sockets, cores, cache, max clock, architecture) | `Win32_Processor` | Shown in **Hardware inventory** |
+| CPU frequency | Node `os.cpus()[].speed` average | Labeled as frequency; it is the OS-reported value |
+| Load average, PSI, CPU temperature | Not available from standard Windows APIs | Kept `null`; load-average item is hidden in the compact bar and temperature chart is omitted when empty. ACPI thermal-zone readings are attempted best-effort through `MSAcpi_ThermalZoneTemperature` and appear if the firmware/driver exposes them |
+| Physical memory, available/free/cache, commit | Node `os.totalmem()/freemem()` plus `Win32_PerfFormattedData_PerfOS_Memory` | `available` is available physical memory; `free` is free/zero page list; `commit` is Committed Bytes / Commit Limit |
+| GPU | DXGI + `GPUEngine`/`GPUAdapterMemory` counters, or `nvidia-smi -q` | See GPU section for the exact limits |
+| Disks (model, size, firmware, bus, health, volumes) | `Get-PhysicalDisk`, `Win32_DiskDrive`, `Win32_DiskDriveToDiskPartition` / `Win32_LogicalDiskToPartition`, Node `statfsSync` | Volume usage is recalculated from the live filesystem each tick |
+| Disk I/O | `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` | Read/write bytes and IOPS per second, read/write latency (weighted into average await), busy percentage, queue length |
+| Disk temperature | `Get-StorageReliabilityCounter` | Best-effort and often unavailable (the test machine reports none); not `smartctl` on Windows |
+| Network adapters | `Get-NetAdapter`, `Get-NetAdapterStatistics`, Node `os.networkInterfaces()` | Cumulative byte/packet counters are differenced in Node to get rates. Default monitoring shows connected physical adapters; the inventory lists physical adapters and summarizes hidden virtual ones |
+| Computer, motherboard, BIOS, memory modules | `Win32_ComputerSystem`, `Win32_SystemEnclosure`, `Win32_BaseBoard`, `Win32_BIOS`, `Win32_PhysicalMemory` | Serial numbers are included in the local hardware inventory where firmware provides them |
+| Voltage/fan/cooling sensors, battery, PCIe full-bus throughput, SSD endurance sensors | No generic inbox WMI source | Not shown; the plugin does not install third-party drivers or agents |
+
+The PowerShell helper keeps a single child process alive and emits NDJSON (`inventory` then periodic `sample` records) on stdout. Startup can take several seconds while `Add-Type` compiles the DXGI helper; later samples are fast (about one second on the test machine with a 2 s requested interval). The process is stopped when the plugin unloads. No files are written by the helper.
+
+Troubleshooting on Windows:
+
+```powershell
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\lib\windows-collector.ps1 -Once
+```
+
+That prints one inventory record and one sample record. If your organization blocks PowerShell or C# compilation, the snapshot reports the error; `windowsPowerShellCommand` can point to another Windows PowerShell 5.1-compatible executable. The generic GPU fallback needs `Add-Type`; the rest can still work without DXGI if WMI performance classes are available.
+
+## HDD temperature via smartctl (Linux)
 
 NVMe/SSD temperature is usually available via `hwmon` without privileges. HDDs require `smartctl` from `smartmontools` and permission to access the disks. Without permission the disk card shows a `permission` error for temperature; all other metrics keep working.
 
@@ -123,20 +171,39 @@ The plugin never writes to disks and never changes disk settings; `smartctl` is 
 
 Both routes require DSH Web authentication, like the rest of the Web UI:
 
-- `GET /host-monitor/api/snapshot` — current snapshot.
+- `GET /host-monitor/api/snapshot` — current snapshot. On Windows it includes `platform: "win32"`, `hardware` (full inventory), `memory.commit`, generic GPU card objects and `gpu.source` values.
 - `GET /host-monitor/api/history?seconds=600` — history for the requested window.
 
-## Development
+## Development and tests
 
-The plugin has no build step and no dependencies.
+No build step and no npm dependencies. The plugin entry points are plain files:
 
-- Host entry: `index.js` (ES module; reads `/proc`, `/sys`, `/etc/os-release`, and optionally calls `smartctl`).
-- Client entry: `client.js` (browser UI, loaded by the DSH module loader).
-- Bundle manifest: `cordis.patch.yml` plus `dsh.bundle` in `package.json`.
+- `index.js` — Host collector and snapshot builder for Linux and the Windows integration facade;
+- `client.js` — browser UI loaded by the DSH module loader;
+- `lib/windows.js` — Windows process manager, Node sampling, normalization and generic GPU mapping;
+- `lib/windows-collector.ps1` — read-only Windows PowerShell telemetry helper (CIM/WMI, DXGI, performance counters, net adapter cmdlets);
+- `cordis.patch.yml` and `package.json` — bundle manifest;
+- `test/` — Node built-in test runner suites (not shipped in the npm package).
+
+Run tests on any platform:
+
+```bash
+node --test
+# or, when pnpm is available
+pnpm test
+```
+
+On Windows, the live tests start the real PowerShell helper and `HostMonitor` (they are skipped on other platforms). They take about 13 seconds in total because the first sample compiles the DXGI helper.
+
+```bash
+node --test test/windows-live.test.js
+```
+
+The tests cover Windows identifier/label parsing, DXGI LUID selection, GPU aggregation, disk I/O latency weighting, network/mount selection, inventory normalization, a synthetic Windows snapshot, NVIDIA merging, a synthetic Linux snapshot regression, client syntax and ZH/RU/EN dictionary parity.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT + NO CLAUDE License (MITNC-1.0) — see [LICENSE](LICENSE) for the complete terms, including the Excluded Party definition and reservation of rights. Modifications Copyright (c) 2026 suishixingkong. The upstream project Copyright (c) 2026 rusrisotto and its MIT permission notice are preserved in [NOTICE](NOTICE); the upstream MIT-licensed portions remain under MIT. MITNC-1.0 is a source-available license with a NO CLAUDE exclusion and is not OSI-approved open source.
 
 ---
 
@@ -144,49 +211,36 @@ MIT — see [LICENSE](LICENSE).
 
 # Русская версия
 
-Плагин мониторинга хоста для DeepSeek Harness. Показывает состояние CPU, RAM, видеокарт, дисков и сети: статус, загрузку, I/O, load average и температуру. Добавляет отдельную страницу в левое меню и компактную строку внизу окна.
+Мониторинг хоста для веб-интерфейса DeepSeek Harness: CPU, память, GPU, диски, сеть и аппаратная конфигурация. Эта версия сохраняет исходную реализацию для Linux и добавляет нативный Windows-бэкенд только для чтения, а также панель аппаратной конфигурации.
+
+Основано на [`rusrisotto/dsh-host-monitor`](https://github.com/rusrisotto/dsh-host-monitor) (исходный проект под MIT, © 2026 rusrisotto; уведомление сохранено в [NOTICE](NOTICE)). Эта изменённая версия распространяется под **MITNC-1.0 (MIT + NO CLAUDE)** — см. [LICENSE](LICENSE). Установка с исходного GitHub-адреса по-прежнему даёт Linux-версию; для Windows установите эту локальную папку.
 
 ## Что отображается
 
-- **Страница «Мониторинг хоста»** (пункт «DSH-host monitor» в левом меню; занимает всю доступную ширину и адаптируется к размеру окна):
-  - сводные карточки CPU / RAM / GPU / Disks / Network со статусом, значением и спарклайном;
-  - пояснения к статусам: нажмите на бейдж «Внимание», «Критично» или «Нет данных» — либо на общий бейдж «Состояние» — чтобы увидеть показатель, текущее значение и порог или причину отсутствия данных; раздел с неполными данными сохраняет свой статус и помечается «часть данных недоступна»;
-  - процессор: загрузка, частота, load average, температура (`Tctl` / `Tccd1`), распределение по ядрам;
-  - память: used / available / cache / free, swap, потоки swap in/out;
-  - видеокарта: по каждой карте статус, загрузка, видеопамять (used/total/free), температура, потребление и лимит мощности, вентилятор, частоты, поколение/ширина PCIe, PCIe RX/TX, занятость шины памяти, загрузка кодера/декодера/JPEG/OFA и список вычислительных процессов (NVIDIA через `nvidia-smi`);
-  - диски: модель, тип, температура с источником (`hwmon` / `smartctl` / `—`), точки монтирования, заполненность, чтение/запись, IOPS, задержка, активность;
-  - сеть: интерфейсы, адреса, скорость/MTU, RX/TX, заполнение канала, ошибки/дропы;
-  - графики истории за 10 минут: CPU/RAM, GPU загрузка/видеопамять, GPU PCIe RX/TX, температура (CPU/диски/GPU), сеть RX/TX, диски чтение/запись.
-- **Компактная строка внизу** окна: имя хоста, CPU, RAM, GPU, температура, load average, сеть, диски. Клик открывает страницу мониторинга.
-- **Языки**: русский и английский (следует языку интерфейса).
-- **Только чтение**: плагин читает `/proc`, `/sys`, `/proc/net/dev`, `/etc/os-release` и другие системные файлы; `smartctl` для температуры HDD и `nvidia-smi -q` для метрик GPU вызываются только по необходимости. На диск ничего не пишется, данные никуда не отправляются.
-- **Периодичность**: опрос каждые 2 с, история 300 точек (~10 мин) хранится в памяти.
-- Внешних npm-зависимостей нет.
+- **Страница «Мониторинг хоста»** в левом меню и **компактная строка** внизу окна:
+  - сводные карточки CPU / RAM / GPU / диски / сеть и графики истории в памяти (по умолчанию 2 с, 300 точек);
+  - статусы и причины: пороги, отсутствующие датчики и ошибки; при неполных данных раздел сохраняет вычисленный статус и помечается «часть данных недоступна»;
+  - процессор: общая и поядерная загрузка, частота; в Linux также load average, температура и разбивка user/system/iowait/steal/idle; в Windows подробности процессора — в аппаратной конфигурации;
+  - память: использовано, доступно, свободно, кэш; в Linux — swap и скорость подкачки; в Windows — фиксация памяти (ОЗУ + файл подкачки), standby-кэш и свободный список страниц;
+  - GPU: NVIDIA через `nvidia-smi` в обеих ОС. В Windows дополнительно GPU Intel/AMD/других производителей через DXGI и счётчики производительности: загрузка, выделенная и общая видеопамять, общий пул для встроенной графики, кодеки VideoDecode/VideoEncode. При работающем `nvidia-smi` карты NVIDIA берутся из него, а остальные адаптеры добавляются без дублей;
+  - диски: модель, тип, объём, здоровье, тома, заполнение, чтение/запись, IOPS, задержка, активность; в Windows также шина и прошивка;
+  - сеть: интерфейсы, адреса, скорость, MTU, MAC, RX/TX, ошибки и дропы. В Windows по умолчанию показываются подключённые физические адаптеры; виртуальные можно включить через `includeVirtualInterfaces: true` или явный список `interfaces`;
+  - **аппаратная конфигурация (Windows)**: производитель/модель/корпус/ОС, подробности CPU, материнская плата и BIOS, модули памяти (слот, объём, тип, номинальная и фактическая частота, форм-фактор, партномер), физические и виртуальные видеоадаптеры, физические диски и сетевые адаптеры; виртуальные сетевые адаптеры и дисплейные драйверы показываются отдельной сводкой;
+  - графики температуры и PCIe GPU скрываются, если платформа не предоставляет эти показатели.
+- **Языки**: китайский (简体中文), русский и английский (следуют языку веб-интерфейса). Метаданные менеджера плагинов доступны на китайском, английском и русском в `locale/`.
+- **Только чтение**: Linux читает `/proc`, `/sys`, при необходимости вызывает `nvidia-smi`/`smartctl`; Windows запускает встроенный помощник `lib/windows-collector.ps1` (CIM/WMI, DXGI, счётчики производительности) и при наличии `nvidia-smi.exe`. Ничего не записывается на диск и не отправляется по сети.
+- **Без зависимостей npm и без сборки**.
 
-## Статусы и причины
+## Требования и установка
 
-Бейдж показывает одно из четырёх состояний: **Норма**, **Внимание**, **Критично** или **Нет данных**. Нажмите на бейдж раздела или на общий бейдж **Состояние**, чтобы открыть окно «Подробности состояния»: в нём перечислены показатель, текущее значение и порог, который превышен, либо причина отсутствия данных — например диск в standby, неизвестная скорость или состояние интерфейса, ошибка доступа.
-
-В сводных карточках главная причина также показывается прямо под значением, а при наличии дополнительных причин — ссылка «ещё N». Если недоступна только часть раздела, он сохраняет вычисленный статус «Норма» / «Внимание» / «Критично» и помечается «часть данных недоступна»; в окне подробностей недоступные показатели всё равно перечислены.
-
-## Требования
-
-- DSH с Web UI на Linux (нужны `/proc` и `/sys`).
-- Опционально: `smartmontools` и правило `sudo` для температуры HDD через `smartctl`.
-- Опционально: драйвер NVIDIA с `nvidia-smi` в `PATH` для мониторинга видеокарты. Без него плагин продолжает работать, а GPU отображается как недоступный (или отключите раздел через `gpuEnabled: false`). AMD/Intel GPU пока не поддерживаются.
-
-## Установка
-
-1. Откройте DSH Web UI.
-2. Перейдите в **Плагины** → **Добавить плагин**.
-3. Укажите `https://github.com/rusrisotto/dsh-host-monitor`, установите и включите плагин.
-4. Обновите страницу, если новый пункт меню ещё не появился.
-
-Также плагин можно установить из карточки в каталоге плагинов DSH. Для локальной копии репозитория укажите путь к её директории в окне **Добавить плагин**.
+- DSH с веб-интерфейсом. Проверено на DSH `0.3.0-rc.3`, Windows 11 и Node 24.
+- **Windows 10/11**: встроенный Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), командлеты CIM/WMI (`Get-CimInstance`, `Get-PhysicalDisk`, `Get-NetAdapter`, `Get-NetAdapterStatistics`, `Get-StorageReliabilityCounter`) и компилятор C# .NET Framework для `Add-Type` (нужен только для DXGI). Обычно права администратора не требуются. Для подробной телеметрии NVIDIA желателен драйвер с `nvidia-smi.exe`.
+- **Linux**: `/proc`, `/sys`; опционально `smartmontools` и драйвер NVIDIA с `nvidia-smi`.
+- Установка: **Плагины** → **Добавить плагин** → локальная папка этого репозитория (`dsh-host-monitor`, где лежит `package.json`). Внешние npm-пакеты не нужны. После изменения файлов перезагрузите профиль DSH или перезапустите DSH.
 
 ## Конфигурация
 
-Значения по умолчанию заданы в самом бандле. Чтобы их изменить, добавьте запись с тем же id (`host-monitor`) в `cordis.patch.yml` активного профиля. Переопределение заменяет `config` целиком, поэтому перечислите в нём все нужные параметры:
+По умолчанию:
 
 ```yaml
 - id: host-monitor
@@ -201,63 +255,41 @@ MIT — see [LICENSE](LICENSE).
     gpuEnabled: true
     gpuCommand: nvidia-smi
     gpuIntervalMs: 2000
+    inventoryIntervalMs: 60000
 ```
 
-| Ключ | По умолчанию | Описание |
+Ключи: `intervalMs` (500–60000), `historyPoints` (10–3600), `inventoryIntervalMs` (5000–3600000, обновление аппаратной конфигурации Windows), `diskTemperature` (`auto`/`hwmon`/`smartctl`/`off`; в Windows `auto` читает необязательный датчик Storage reliability, `off` отключает), `smartctl*` (только Linux), `compactBar`, `gpuEnabled`, `gpuCommand` (по умолчанию `nvidia-smi`), `gpuIntervalMs` (1000–60000), `windowsPowerShellCommand` (необязательный явный путь к Windows PowerShell), `includeVirtualInterfaces`, `mounts` (пути Linux `/home` или Windows `C:\`, `D:\data`), `interfaces`, `thresholds`.
+
+Встроенные пороги: `cpuUsage [80,92]`, `memoryUsage [80,90]`, `swapUsage [80,95]`, `commitUsage [80,95]`, `cpuTemp [80,90]`, `gpuUsage [85,95]`, `gpuMemoryUsage [85,95]`, `gpuTemp [80,90]`, `diskUsage [80,90]`, `diskTemp [55,70]`, `diskAwaitMs [50,200]`, `diskUtil [85,97]`, `netUtil [80,95]`.
+
+## Ограничения Windows
+
+| Область | Источник | Примечание |
 | --- | --- | --- |
-| `intervalMs` | `2000` | Интервал опроса, мс (500–60000) |
-| `historyPoints` | `300` | Число точек истории в памяти (10–3600) |
-| `diskTemperature` | `auto` | `auto` (hwmon, затем smartctl), `hwmon`, `smartctl`, `off` |
-| `smartctlCommand` | `smartctl` | Путь к `smartctl` |
-| `smartctlViaSudo` | `false` | Запускать `smartctl` через `sudo -n` |
-| `smartctlIntervalMs` | `30000` | Как часто опрашивать `smartctl` для HDD, мс (5000–3600000) |
-| `smartctlDeviceType` | `""` | Аргумент `-d` для `smartctl` (например, `sat` или `megaraid,0`) |
-| `compactBar` | `true` | Показывать компактную строку внизу |
-| `gpuEnabled` | `true` | Собирать и показывать метрики NVIDIA GPU |
-| `gpuCommand` | `nvidia-smi` | Путь к `nvidia-smi` |
-| `gpuIntervalMs` | `2000` | Как часто опрашивать `nvidia-smi`, мс (1000–60000) |
-| `includeVirtualInterfaces` | `false` | Показывать виртуальные интерфейсы (veth, docker и т.п.) |
-| `mounts` | `auto` | Список точек монтирования для отображения или `auto` |
-| `interfaces` | `auto` | Список сетевых интерфейсов или `auto` |
-| `thresholds` | встроенные | Пороги статусов: `[warn, crit]` по метрикам |
+| CPU и ядра | Node `os.cpus()` | Загрузка по логическим процессорам |
+| Модель, сокеты, ядра, кэш, макс. частота | `Win32_Processor` | Показано в аппаратной конфигурации |
+| Частота | среднее `os.cpus()[].speed` | Значение, которое сообщает ОС |
+| Load average, PSI, температура CPU | Стандартные API Windows обычно не предоставляют | Остаётся пустым; load скрыт в компактном индикаторе, пустой график температуры скрыт. Температура ACPI запрашивается по возможности через `MSAcpi_ThermalZoneTemperature` |
+| Память и фиксация | Node `os.totalmem()/freemem()`, `Win32_PerfFormattedData_PerfOS_Memory` | Available, free/zero list, cache, Committed Bytes / Commit Limit; swap in/out недоступны |
+| GPU | DXGI + `GPUEngine`/`GPUAdapterMemory` либо `nvidia-smi -q` | Обобщённый путь не даёт температуру, вентилятор, питание, частоты, PCIe, занятость шины памяти и имена процессов GPU — эти поля не выдумываются |
+| Диски | `Get-PhysicalDisk`, `Win32_DiskDrive`, связи разделов, Node `statfsSync` | Заполнение томов пересчитывается каждый тик |
+| Ввод-вывод дисков | `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` | Байты/с, IOPS, задержка чтения/записи (взвешенная), активность, очередь |
+| Температура дисков | `Get-StorageReliabilityCounter` | Необязательно; часто недоступна (на тестовой машине отсутствует). `smartctl` в Windows не используется |
+| Сеть | `Get-NetAdapter`, `Get-NetAdapterStatistics`, Node `os.networkInterfaces()` | Скорость считается по разнице счётчиков; по умолчанию только подключённые физические адаптеры |
+| Компьютер, плата, BIOS, модули памяти | `Win32_ComputerSystem`, `Win32_SystemEnclosure`, `Win32_BaseBoard`, `Win32_BIOS`, `Win32_PhysicalMemory` | Серийные номера показываются, если прошивка их сообщает |
 
-Встроенные пороги: `cpuUsage: [80, 92]`, `memoryUsage: [80, 90]`, `swapUsage: [80, 95]`, `cpuTemp: [80, 90]`, `gpuUsage: [85, 95]`, `gpuMemoryUsage: [85, 95]`, `gpuTemp: [80, 90]`, `diskUsage: [80, 90]`, `diskTemp: [55, 70]`, `diskAwaitMs: [50, 200]`, `diskUtil: [85, 97]`, `netUtil: [80, 95]`.
+Помощник PowerShell работает одним дочерним процессом и выдаёт NDJSON (`inventory`, затем `sample`). Первый запуск может занять несколько секунд из-за компиляции DXGI-помощника через `Add-Type`; последующие выборки быстрые. При выгрузке плагина процесс завершается. Проверка вручную:
 
-## Мониторинг GPU
-
-Метрики GPU снимаются командой `nvidia-smi -q` (только чтение) каждые `gpuIntervalMs` мс; результат парсится и кэшируется между опросами. Для каждой карты NVIDIA показывается отдельная карточка: статус, загрузка GPU, видеопамять, температура, питание, вентилятор, частоты, PCIe-линк и его пропускная способность, занятость шины памяти, движки кодирования/JPEG/OFA и список процессов. В сводной карточке и компактной строке используется максимальная загрузка GPU среди карт; в истории хранятся загрузка GPU, видеопамять, температура и PCIe RX/TX.
-
-Если `nvidia-smi` отсутствует, нет прав или карты NVIDIA не найдены, раздел GPU показывает понятную ошибку (`unavailable` / `no-gpu` / `permission` и т.п.), а остальной плагин продолжает работать. Ошибки повторяются редко (примерно раз в минуту). Полностью отключить сбор GPU можно через `gpuEnabled: false`.
-
-## Температура HDD через smartctl
-
-Температура NVMe/SSD обычно доступна через `hwmon` без привилегий. Для HDD нужны `smartctl` (`smartmontools`) и права доступа к дискам. Если прав нет, в карточке диска будет ошибка `permission`; остальные метрики продолжат работать.
-
-1. Установите `smartmontools`, если он ещё не установлен.
-2. Разрешите пользователю, от которого запущен DSH, запускать `smartctl` без пароля, например через `/etc/sudoers.d/dsh-smartctl`:
-
-```sudoers
-<dsh-user> ALL=(root) NOPASSWD: /usr/sbin/smartctl
+```powershell
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\lib\windows-collector.ps1 -Once
 ```
 
-3. Укажите параметры в `cordis.patch.yml` профиля:
+## API, разработка и лицензия
 
-```yaml
-- id: host-monitor
-  name: dsh-host-monitor
-  config:
-    diskTemperature: smartctl
-    smartctlViaSudo: true
-    smartctlCommand: /usr/sbin/smartctl
-```
+Если нижний слот `shell.bottom` уже занят другим плагином (например, `experimental-inspector`), плагин не перекрывает его: компактный индикатор CPU/RAM появляется рядом с настройками в нижней части левой панели и открывает страницу мониторинга по нажатию. Если слот свободен, отображается полноширинная нижняя строка.
 
-4. Перезагрузите конфигурацию профиля или перезапустите DSH.
-
-Плагин никогда не выполняет запись на диск и не изменяет настройки дисков; `smartctl` вызывается только в режиме чтения (`-n standby -j -A`).
-
-## API
-
-Оба маршрута требуют авторизации DSH Web:
-
-- `GET /host-monitor/api/snapshot` — текущий снимок.
-- `GET /host-monitor/api/history?seconds=600` — история за указанный интервал.
+- `GET /host-monitor/api/snapshot` — текущий снимок (в Windows содержит `platform: "win32"`, `hardware`, `memory.commit`, `gpu.source` и др.).
+- `GET /host-monitor/api/history?seconds=600` — история за окно.
+- Исходники: `index.js` (Host), `client.js` (UI), `lib/windows.js`, `lib/windows-collector.ps1`, `cordis.patch.yml`.
+- Тесты: `node --test` или `pnpm test`; на Windows живые тесты запускают настоящий PowerShell-помощник и `HostMonitor` (около 13 с). На других ОС живые тесты пропускаются.
+- Лицензия MIT + NO CLAUDE (MITNC-1.0) — полный текст см. в [LICENSE](LICENSE), включая определение Excluded Party и оговорку о правах. Изменения © 2026 suishixingkong. Исходный проект © 2026 rusrisotto и его уведомление MIT сохранены в [NOTICE](NOTICE); исходные части остаются под MIT. MITNC-1.0 — source-available лицензия с исключением NO CLAUDE, не одобренная OSI как open source.

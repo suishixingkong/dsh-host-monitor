@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Host Monitor",
-    "description": "A dedicated page in the left sidebar and a compact bottom bar show host CPU, memory, disk and network state: usage, temperature, load average, disk I/O and network throughput. Sampling every 2 s, 10 minutes of history kept in memory. The plugin is read-only and reads /proc, /sys and /proc/net/dev; HDD temperature via smartctl requires configuration and privilege. Languages: RU and EN."
+    "description": "A dedicated page in the left sidebar and a compact status entry show host CPU, memory, GPU, disk and network state, with a hardware inventory on Windows. Linux reads /proc, /sys and /proc/net/dev, with optional smartctl and nvidia-smi. Windows uses built-in PowerShell (CIM/WMI, DXGI and performance counters), Node APIs and optional nvidia-smi for Intel, AMD and NVIDIA GPUs. Read-only; samples every 2 s and keeps about 10 minutes of history in memory. Languages: ZH, RU and EN."
   }
 }
