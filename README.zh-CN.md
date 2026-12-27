@@ -14,7 +14,7 @@ DeepSeek Harness Web UI 的宿主机资源监控插件。它在左侧边栏提�
   - CPU、内存、GPU、磁盘、网络汇总卡片、状态阈值、原因弹层与历史曲线。
   - **处理器**：总体与每个逻辑核使用率、频率、核心数；Linux 额外显示负载均值、温度与 user/system/iowait 等分布；Windows 在硬件面板中显示处理器详细规格。
   - **内存**：已用、可用、空闲、缓存。Linux 显示 Swap 与换入/换出速率；Windows 显示提交内存（物理内存 + 页面文件，Committed Bytes / Commit Limit）、备用缓存、空闲/零页列表替代 Linux Swap 指标。
-  - **GPU**：两种平台都支持 `nvidia-smi` 的 NVIDIA 完整遥测。Windows 还通过 DXGI + WDDM 性能计数器支持 Intel/AMD/其他显卡：总体利用率、专用与共享显存、核显内存池、VideoDecode/VideoEncode 引擎活动。核显的合计指标明确标为 **GPU 内存（专用 + 共享）**，不冒充物理显存；`gpuMemoryUsage` 阈值在核显上按此合计池计算，在独显/NVIDIA 上按专用显存计算。`nvidia-smi` 可用时 NVIDIA 卡采用其数据并去重，非 NVIDIA 卡追加显示。
+  - **GPU**：两种平台都支持 `nvidia-smi` 的 NVIDIA 完整遥测。Windows 还通过 DXGI + WDDM 性能计数器支持 Intel/AMD/其他显卡：总体利用率、专用与共享显存、核显内存池、VideoDecode/VideoEncode 引擎活动。核显的合计指标明确标为 **GPU 内存（专用 + 共享）**，不冒充物理显存；`gpuMemoryUsage` 阈值在核显上按此合计池计算，在独显/NVIDIA 上按专用显存计算。`nvidia-smi` 可用时 NVIDIA 卡采用其数据并去重，非 NVIDIA 卡追加显示。存在多张显卡时，每张显卡默认只显示关键指标（使用率、所报告的 GPU 内存、有数据时的温度），点击“展开全部”可查看完整遥测；只有一张显卡时始终完整显示，不折叠。
   - **磁盘**：型号、类型、容量、健康状态、卷/挂载点、占用率、读写吞吐、IOPS、延迟、繁忙度；Windows 额外显示总线、固件。磁盘实时性能来自 Windows 物理磁盘性能计数器。
   - **网络**：接口、IP、速率、MTU、MAC、收发速率/包速率、利用率、错误与丢包。Windows 默认显示已连接的物理网卡；设置 `includeVirtualInterfaces: true` 或显式 `interfaces` 可显示虚拟网卡。
   - **硬件配置（Windows）**：整机厂商/型号/机箱/系统、CPU 详细规格、主板与 BIOS、每条内存（插槽、容量、类型、标称与实际频率、形态、料号）、物理/虚拟显卡、物理硬盘（总线、固件、健康、盘符卷）、物理网卡；虚拟网卡和虚拟显示驱动单独汇总。

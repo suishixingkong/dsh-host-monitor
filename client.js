@@ -167,6 +167,8 @@ window.__ModuleLoader__.load({
         'gpu.pciBus': 'Шина',
         'gpu.process': 'Процесс',
         'gpu.checking': 'Проверка GPU…',
+        'gpu.expandAll': 'Показать всё',
+        'gpu.collapse': 'Свернуть',
         'gpu.disabled': 'Сбор данных о GPU отключён',
         'gpu.notFound': 'Поддерживаемые GPU не обнаружены',
         'gpu.error.unavailable': 'Нет источника телеметрии GPU',
@@ -442,6 +444,8 @@ window.__ModuleLoader__.load({
         'gpu.pciBus': '总线',
         'gpu.process': '进程',
         'gpu.checking': '正在检测 GPU…',
+        'gpu.expandAll': '展开全部',
+        'gpu.collapse': '收起',
         'gpu.disabled': 'GPU 监控已关闭',
         'gpu.notFound': '未找到受支持的 GPU',
         'gpu.error.unavailable': '没有可用的 GPU 遥测数据源',
@@ -715,6 +719,8 @@ window.__ModuleLoader__.load({
         'gpu.pciBus': 'Bus',
         'gpu.process': 'Process',
         'gpu.checking': 'Checking GPU…',
+        'gpu.expandAll': 'Show all',
+        'gpu.collapse': 'Collapse',
         'gpu.disabled': 'GPU monitoring is disabled',
         'gpu.notFound': 'No supported GPUs found',
         'gpu.error.unavailable': 'No GPU telemetry source available',
@@ -2248,8 +2254,10 @@ window.__ModuleLoader__.load({
     }
 
     function GpuSection({ gpu, gpus, t, lang, thresholds }) {
+      const [expandedCards, setExpandedCards] = useState({})
       if (!gpu || gpu.enabled === false) return null
       const list = gpus || []
+      const multiple = list.length > 1
       const metaParts = []
       if (gpu.count) metaParts.push(t('gpu.count', { n: gpu.count }))
       if (gpu.driverVersion) metaParts.push(t('gpu.driver') + ' ' + gpu.driverVersion)
@@ -2335,14 +2343,59 @@ window.__ModuleLoader__.load({
           { label: 'JPEG', value: usage.jpegPct },
           { label: 'OFA', value: usage.ofaPct },
         ].filter((item) => item.value != null)
+        const cardKey =
+          info.index +
+          '-' +
+          (info.uuid || info.pciBusId || info.luid || info.pnpDeviceId || 'gpu')
+        const expanded = expandedCards[cardKey] === true
+        const collapsed = multiple && !expanded
+        const detailsId = 'hm-gpu-details-' + (info.index != null ? info.index : 0)
+        const gpuLabel = info.name || 'GPU ' + ((info.index != null ? info.index : 0) + 1)
+        const toggleExpanded = () =>
+          setExpandedCards((previous) => ({
+            ...previous,
+            [cardKey]: !previous[cardKey],
+          }))
+        const toggleLabel = expanded ? t('gpu.collapse') : t('gpu.expandAll')
+        const toggleButton = h(
+          'button',
+          {
+            type: 'button',
+            className: 'hm-gpu-toggle',
+            onClick: toggleExpanded,
+            'aria-expanded': expanded,
+            'aria-controls': detailsId,
+            'aria-label': toggleLabel + ': ' + gpuLabel,
+          },
+          h('span', { 'aria-hidden': true }, expanded ? '▾' : '▸'),
+          h('span', null, toggleLabel),
+        )
+        const keyStats = [
+          {
+            key: 'usage',
+            label: t('gpu.usage'),
+            value: fmtPct(lang, usage.gpuPct, 1),
+          },
+          {
+            key: 'memory',
+            label: memoryTerm,
+            value:
+              fmtBytes(lang, mem.usedBytes, 1) + ' / ' + fmtBytes(lang, mem.totalBytes, 1),
+          },
+        ]
+        if (info.temperatureC != null) {
+          keyStats.push({
+            key: 'temperature',
+            label: t('gpu.temp'),
+            value: fmtTemp(lang, info.temperatureC),
+            tone: valueTone(tempStatus),
+          })
+        }
         return h(
           'div',
           {
-            className: 'hm-gpu',
-            key:
-              info.index +
-              '-' +
-              (info.uuid || info.pciBusId || info.luid || info.pnpDeviceId || 'gpu'),
+            className: 'hm-gpu' + (collapsed ? ' hm-gpu-collapsed' : ''),
+            key: cardKey,
           },
           h(
             'div',
@@ -2369,7 +2422,34 @@ window.__ModuleLoader__.load({
               incomplete: info.incomplete,
             }),
           ),
-          h(
+          collapsed
+            ? h(
+                'div',
+                { className: 'hm-gpu-compact' },
+                h(
+                  'div',
+                  { className: 'hm-gpu-compact-stats' },
+                  keyStats.map((item) =>
+                    h(Stat, {
+                      key: item.key,
+                      compact: true,
+                      label: item.label,
+                      value: item.value,
+                      tone: item.tone,
+                    }),
+                  ),
+                ),
+                toggleButton,
+              )
+            : null,
+          multiple && !collapsed
+            ? h('div', { className: 'hm-gpu-toggle-row' }, toggleButton)
+            : null,
+          !collapsed
+            ? h(
+                'div',
+                { className: 'hm-gpu-details', id: detailsId },
+                h(
             'div',
             { className: 'hm-disk-model', title: modelLine },
             modelLine || t('noData'),
@@ -2565,6 +2645,8 @@ window.__ModuleLoader__.load({
                       )
                     : h('div', { className: 'hm-muted' }, t('gpu.noProcesses'))
                   : null,
+              )
+            : null,
               )
             : null,
         )
@@ -3765,6 +3847,13 @@ body:not([data-ds-dark-theme]) .hm-summary, body:not([data-ds-dark-theme]) .hm-c
 .hm-gpu-name { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-gpu .hm-io-grid { border-top: 0; padding-top: 0; }
 .hm-gpu-load-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.hm-gpu-details { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.hm-gpu-compact { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.hm-gpu-compact-stats { flex: 1 1 170px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px 12px; align-items: start; }
+.hm-gpu-toggle { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.hm-gpu-toggle:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.hm-gpu-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.hm-gpu-toggle-row { display: flex; justify-content: flex-end; }
 .hm-gpu-procs { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; }
 .hm-gpu-proc { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; font-size: 11.5px; }
 .hm-gpu-proc-pid { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

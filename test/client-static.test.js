@@ -85,6 +85,8 @@ test('Windows and hardware inventory translations are present and non-empty', ()
     'cpu.logicalHint',
     'host.coresDetailed',
     'bar.stale',
+    'gpu.expandAll',
+    'gpu.collapse',
     'readonlyNoteWindows',
   ]
   for (const key of required) {
@@ -111,6 +113,37 @@ test('language detection supports ru, zh and en with en fallback', () => {
   assert.equal(zh['page.title'], '主机监控')
   assert.equal(zh['hardware.title'], '硬件信息')
   assert.equal(zh['mem.commit'], '提交内存')
+})
+
+test('GPU cards collapse only for multiple GPUs and expose an accessible toggle', () => {
+  const gpuStart = source.indexOf('function GpuSection')
+  const gpuEnd = source.indexOf('function HardwareSection', gpuStart)
+  assert.notEqual(gpuStart, -1)
+  assert.notEqual(gpuEnd, -1)
+  const section = source.slice(gpuStart, gpuEnd)
+  assert.match(section, /const \[expandedCards, setExpandedCards\] = useState\(\{\}\)/)
+  assert.match(section, /const multiple = list\.length > 1/)
+  assert.match(section, /const expanded = expandedCards\[cardKey\] === true/)
+  assert.match(section, /const collapsed = multiple && !expanded/)
+  assert.match(section, /className: 'hm-gpu' \+ \(collapsed \? ' hm-gpu-collapsed' : ''\)/)
+  assert.match(section, /'aria-expanded': expanded/)
+  assert.match(section, /'aria-controls': detailsId/)
+  assert.match(section, /'aria-label': toggleLabel \+ ': ' \+ gpuLabel/)
+  assert.match(section, /collapsed\s*\? h\(/)
+  assert.match(section, /multiple && !collapsed\s*\? h\('div', \{ className: 'hm-gpu-toggle-row' \}/)
+  assert.match(section, /!collapsed\s*\?\s*h\(\s*'div',\s*\{ className: 'hm-gpu-details', id: detailsId \}/)
+  assert.match(section, /className: 'hm-gpu-compact-stats'/)
+  assert.match(source, /\.hm-gpu-compact \{ display: flex;/)
+  assert.match(source, /\.hm-gpu-toggle:focus-visible \{/)
+  const zh = parseDictionary('zh')
+  const en = parseDictionary('en')
+  const ru = parseDictionary('ru')
+  assert.equal(zh['gpu.expandAll'], '展开全部')
+  assert.equal(zh['gpu.collapse'], '收起')
+  assert.equal(en['gpu.expandAll'], 'Show all')
+  assert.equal(en['gpu.collapse'], 'Collapse')
+  assert.equal(ru['gpu.expandAll'], 'Показать всё')
+  assert.equal(ru['gpu.collapse'], 'Свернуть')
 })
 
 test('MITNC-1.0 license text, copyright holder, notice and package metadata are present', () => {
