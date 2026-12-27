@@ -20,7 +20,7 @@ Based on [`rusrisotto/dsh-host-monitor`](https://github.com/rusrisotto/dsh-host-
   - **network**: interfaces, addresses, speed/MTU/MAC, RX/TX rates, packet rates, link utilization, errors and drops. On Windows, connected physical adapters are selected by default; virtual adapters can be enabled with `includeVirtualInterfaces: true` or listed explicitly;
   - **hardware inventory (Windows)**: computer manufacturer/model/chassis/OS, detailed CPU, motherboard and BIOS, installed memory modules (locator, capacity, type, rated/configured speed, form factor, part number), physical and virtual display adapters, physical disks (bus, firmware, health, volumes) and physical network adapters; virtual network adapters and virtual display drivers are summarized separately;
   - **history**: in-memory charts for CPU/RAM, GPU usage/VRAM, network, disk I/O, and—when sensors expose them—temperatures and GPU PCIe traffic. Empty temperature or GPU-PCIe charts are omitted on Windows machines that do not expose those metrics.
-- **Compact status access**: when the single `shell.bottom` slot is free, a full-width bottom bar shows host name, CPU, RAM, GPU (when available), temperature/load average (when available), network and disk throughput. On DSH builds where another plugin already occupies `shell.bottom` (for example `experimental-inspector`), the monitor never shadows it; it instead registers a compact CPU/RAM status button beside Settings at the sidebar foot. Both open the monitor page when clicked.
+- **Compact status access**: when the single `shell.bottom` slot is free, a full-width bottom bar shows host name, CPU, RAM, GPU usage, GPU memory usage ratio, temperature/load average (when available), network and disk throughput. On DSH builds where another plugin already occupies `shell.bottom` (for example `experimental-inspector`), the monitor never shadows it; it instead registers a compact CPU / RAM / GPU VRAM status button beside Settings at the sidebar foot (for example `CPU 6% · RAM 60% · VRAM 85%`). Both open the monitor page when clicked.
 - **Languages**: Chinese (简体中文), Russian and English, following the Web UI language. Plugin manager metadata is available in Chinese, English and Russian under `locale/`.
 - **Read-only**: no telemetry, no network requests, no configuration writes. Linux reads `/proc`, `/sys` and optionally invokes `nvidia-smi`/`smartctl`. Windows runs the bundled read-only PowerShell helper (`lib/windows-collector.ps1`) and optionally `nvidia-smi.exe`.
 - **Sampling**: every 2 seconds by default; 300 history points (about 10 minutes) kept in memory. The Windows inventory is refreshed every 60 seconds by default.
@@ -30,7 +30,7 @@ Based on [`rusrisotto/dsh-host-monitor`](https://github.com/rusrisotto/dsh-host-
 
 - DSH with the Web UI profile. Tested with DSH `0.3.0-rc.3` (Windows 11 24H2/25H2-class build, Node 24) and the original Linux code path.
 - **Linux**: `/proc` and `/sys`; optional `smartmontools` for HDD temperatures; optional NVIDIA driver/`nvidia-smi`.
-- **Windows 10/11**: built-in Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) with the inbox CIM/WMI cmdlets (`Get-CimInstance`, `Get-PhysicalDisk`, `Get-NetAdapter`, `Get-NetAdapterStatistics`, `Get-StorageReliabilityCounter`) and .NET Framework C# compiler used by `Add-Type` for the DXGI probe.
+- **Windows 10/11**: built-in Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) with the inbox CIM/WMI cmdlets (`Get-CimInstance`, `Get-PhysicalDisk`, `Get-NetAdapter`, `Get-NetAdapterStatistics`, `Get-StorageReliabilityCounter`), performance counters (`Get-Counter`) and .NET Framework C# compiler used by `Add-Type` for the optional DXGI probe. If the machine's WMI repository is broken (`root/cimv2` has no classes and Storage/StandardCimv2 namespaces are missing), the collector detects this automatically and switches to registry, SMBIOS, `.NET NetworkInterface/DriveInfo` and performance-counter fallbacks without requiring admin rights or system repair.
   - Administrator rights are normally **not** required for CPU, memory, GPU counters, disk performance or network statistics.
   - Optional: an NVIDIA driver with `nvidia-smi.exe` (looked up automatically in `System32` when the default `nvidia-smi` is configured) for rich NVIDIA telemetry.
   - Windows without WDDM GPU performance-counter classes or with `Add-Type` disabled still gets the rest of the monitor; GPU cards may appear in the hardware inventory with telemetry marked unavailable.
@@ -105,10 +105,12 @@ GPU metrics are sampled with `nvidia-smi -q` (read-only) every `gpuIntervalMs` m
 
 ### Generic Windows GPUs (Intel, AMD, Qualcomm, other WDDM drivers)
 
-`lib/windows-collector.ps1` calls DXGI (via a small inline C# helper compiled once with `Add-Type`) to enumerate non-software adapters and read real dedicated/shared memory limits and LUIDs. It then samples:
+`lib/windows-collector.ps1` calls DXGI (via a small inline C# helper compiled once with `Add-Type`) to enumerate non-software adapters and read real dedicated/shared memory limits and LUIDs. It then samples the Windows GPU performance counters:
 
-- `Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine` — per-process/per-engine utilization, aggregated by adapter LUID and engine type; overall GPU usage is the busiest engine;
-- `Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory` — dedicated and shared memory usage.
+- `\GPU Engine(*)\Utilization Percentage` — per-process/per-engine utilization, aggregated by adapter LUID and engine type; overall GPU usage is the busiest engine;
+- `\GPU Adapter Memory(*)\Dedicated Usage`, `Shared Usage`, `Total Committed` — dedicated and shared memory usage.
+
+The collector queries these counters directly with `Get-Counter` (falling back to the WMI formatted classes only if the counter query yields no samples), so generic GPU telemetry also works when WMI is unavailable and DXGI still succeeds.
 
 For integrated GPUs (for example Intel UHD with a 128 MiB dedicated region), the main reported pool is dedicated + shared system memory and is labeled `GPU memory (dedicated + shared)` rather than VRAM; the card also shows dedicated and shared usage and their limits separately. `gpuMemoryUsage` thresholds apply to this reported pool on integrated GPUs; on discrete/NVIDIA cards they apply to dedicated VRAM. The generic path does **not** expose GPU temperature, fan, power draw, core/memory clocks, PCIe link or RX/TX throughput, memory-controller busy percentage, or per-process GPU process names. Those values are omitted or shown as unavailable rather than estimated. If only WMI video-controller inventory is available, cards are listed with telemetry marked unavailable.
 
@@ -119,16 +121,16 @@ The older Linux limitation still applies: without `nvidia-smi`, Linux AMD/Intel 
 | Area | Windows source | Notes |
 | --- | --- | --- |
 | CPU usage, per-logical-core | Node `os.cpus()` deltas | Same per-core bar grid as Linux; 12 logical CPUs on the test machine |
-| CPU inventory (model, sockets, cores, cache, max clock, architecture) | `Win32_Processor` | Shown in **Hardware inventory** |
+| CPU inventory (model, sockets, cores, cache, max clock, architecture) | `Win32_Processor`; fallback: `CentralProcessor` registry + SMBIOS Type 4/7 | Shown in **Hardware inventory**; sockets, physical cores, threads, L2/L3 cache and max clock remain available without WMI |
 | CPU frequency | Node `os.cpus()[].speed` average | Labeled as frequency; it is the OS-reported value |
 | Load average, PSI, CPU temperature | Not available from standard Windows APIs | Kept `null`; load-average item is hidden in the compact bar and temperature chart is omitted when empty. ACPI thermal-zone readings are attempted best-effort through `MSAcpi_ThermalZoneTemperature` and appear if the firmware/driver exposes them |
-| Physical memory, available/free/cache, commit | Node `os.totalmem()/freemem()` plus `Win32_PerfFormattedData_PerfOS_Memory` | `available` is available physical memory; `free` is free/zero page list; `commit` is Committed Bytes / Commit Limit |
+| Physical memory, available/free/cache, commit | Node `os.totalmem()/freemem()` plus `\Memory\*` performance counters (WMI fallback: `Win32_PerfFormattedData_PerfOS_Memory`) | `available` is available physical memory; `free` is free/zero page list; `commit` is Committed Bytes / Commit Limit |
 | GPU | DXGI + `GPUEngine`/`GPUAdapterMemory` counters, or `nvidia-smi -q` | See GPU section for the exact limits |
-| Disks (model, size, firmware, bus, health, volumes) | `Get-PhysicalDisk`, `Win32_DiskDrive`, `Win32_DiskDriveToDiskPartition` / `Win32_LogicalDiskToPartition`, Node `statfsSync` | Volume usage is recalculated from the live filesystem each tick |
-| Disk I/O | `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` | Read/write bytes and IOPS per second, read/write latency (weighted into average await), busy percentage, queue length |
+| Disks (model, size, firmware, bus, health, volumes) | `Get-PhysicalDisk`, `Win32_DiskDrive`, `Win32_DiskDriveToDiskPartition` / `Win32_LogicalDiskToPartition`, Node `statfsSync`; fallback: `disk\Enum`, `Partmgr\PartitionTableCache`, `MountedDevices` | Volume usage is recalculated from the live filesystem each tick. Without WMI, models, capacity, bus type and drive letters remain available; firmware/health/temperature/SMART are unavailable |
+| Disk I/O | `\PhysicalDisk(*)\*` performance counters (WMI fallback: `Win32_PerfFormattedData_PerfDisk_PhysicalDisk`) | Read/write bytes and IOPS per second, read/write latency (weighted into average await), busy percentage, queue length |
 | Disk temperature | `Get-StorageReliabilityCounter` | Best-effort and often unavailable (the test machine reports none); not `smartctl` on Windows |
-| Network adapters | `Get-NetAdapter`, `Get-NetAdapterStatistics`, Node `os.networkInterfaces()` | Cumulative byte/packet counters are differenced in Node to get rates. Default monitoring shows connected physical adapters; the inventory lists physical adapters and summarizes hidden virtual ones |
-| Computer, motherboard, BIOS, memory modules | `Win32_ComputerSystem`, `Win32_SystemEnclosure`, `Win32_BaseBoard`, `Win32_BIOS`, `Win32_PhysicalMemory` | Serial numbers are included in the local hardware inventory where firmware provides them |
+| Network adapters | `Get-NetAdapter`, `Get-NetAdapterStatistics`, Node `os.networkInterfaces()`; fallback: .NET `NetworkInterface` + `Control\Network` registry | Cumulative byte/packet counters are differenced in Node to get rates. Without WMI, physical adapters, MAC, MTU, speed, state and live RX/TX rates still work; Wi-Fi Direct/Bluetooth virtual adapters are filtered. Default monitoring shows connected physical adapters; the inventory lists physical adapters and summarizes hidden virtual ones |
+| Computer, motherboard, BIOS, memory modules | `Win32_*`; fallback: `HARDWARE\DESCRIPTION\System\BIOS` registry and raw SMBIOS Type 1/2/3/17 data | Displays board manufacturer/model/version, BIOS version/date and each populated DIMM's capacity, type, speed and part number. Serial numbers are included where firmware provides them |
 | Voltage/fan/cooling sensors, battery, PCIe full-bus throughput, SSD endurance sensors | No generic inbox WMI source | Not shown; the plugin does not install third-party drivers or agents |
 
 The PowerShell helper keeps a single child process alive and emits NDJSON (`inventory` then periodic `sample` records) on stdout. Startup can take several seconds while `Add-Type` compiles the DXGI helper; later samples are fast (about one second on the test machine with a 2 s requested interval). The process is stopped when the plugin unloads. No files are written by the helper.
@@ -139,7 +141,7 @@ Troubleshooting on Windows:
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\lib\windows-collector.ps1 -Once
 ```
 
-That prints one inventory record and one sample record. If your organization blocks PowerShell or C# compilation, the snapshot reports the error; `windowsPowerShellCommand` can point to another Windows PowerShell 5.1-compatible executable. The generic GPU fallback needs `Add-Type`; the rest can still work without DXGI if WMI performance classes are available.
+That prints one inventory record and one sample record. If your organization blocks PowerShell or C# compilation, the snapshot reports the error; `windowsPowerShellCommand` can point to another Windows PowerShell 5.1-compatible executable. The generic GPU fallback needs `Add-Type`; nvidia-smi and the rest of the monitor still work without DXGI. If `Get-CimInstance` reports invalid class / invalid namespace, the collector automatically switches to `lib/windows-fallback.ps1` (registry, .NET, `Get-Counter`) and parses the raw SMBIOS blob in `lib/smbios.js`. Only Storage-WMI-only details (disk firmware, health, temperature, SMART counters) are then omitted.
 
 ## HDD temperature via smartctl (Linux)
 
@@ -182,6 +184,8 @@ No build step and no npm dependencies. The plugin entry points are plain files:
 - `client.js` — browser UI loaded by the DSH module loader;
 - `lib/windows.js` — Windows process manager, Node sampling, normalization and generic GPU mapping;
 - `lib/windows-collector.ps1` — read-only Windows PowerShell telemetry helper (CIM/WMI, DXGI, performance counters, net adapter cmdlets);
+- `lib/windows-fallback.ps1` — WMI-free fallback (registry, SMBIOS forwarding, .NET network/volume APIs, `Get-Counter`);
+- `lib/smbios.js` — RawSMBIOSData parser used to restore CPU topology/cache, board/BIOS/chassis and populated memory modules when WMI is broken;
 - `cordis.patch.yml` and `package.json` — bundle manifest;
 - `test/` — Node built-in test runner suites (not shipped in the npm package).
 
@@ -193,13 +197,13 @@ node --test
 pnpm test
 ```
 
-On Windows, the live tests start the real PowerShell helper and `HostMonitor` (they are skipped on other platforms). They take about 13 seconds in total because the first sample compiles the DXGI helper.
+On Windows, the live tests start the real PowerShell helper and `HostMonitor` (they are skipped on other platforms). They take about 15 seconds in total on the development machine.
 
 ```bash
 node --test test/windows-live.test.js
 ```
 
-The tests cover Windows identifier/label parsing, DXGI LUID selection, GPU aggregation, disk I/O latency weighting, network/mount selection, inventory normalization, a synthetic Windows snapshot, NVIDIA merging, a synthetic Linux snapshot regression, client syntax and ZH/RU/EN dictionary parity.
+The tests cover Windows identifier/label parsing, DXGI LUID selection, GPU aggregation, disk I/O latency weighting, network/mount selection, inventory normalization, SMBIOS parsing/enrichment, WMI-free fallback normalization, compact-bar GPU VRAM ratio rendering, a synthetic Windows snapshot, NVIDIA merging, a synthetic Linux snapshot regression, client syntax and ZH/RU/EN dictionary parity.
 
 ## License
 
@@ -225,7 +229,7 @@ MIT + NO CLAUDE License (MITNC-1.0) — see [LICENSE](LICENSE) for the complete 
   - GPU: NVIDIA через `nvidia-smi` в обеих ОС. В Windows дополнительно GPU Intel/AMD/других производителей через DXGI и счётчики производительности: загрузка, выделенная и общая видеопамять, общий пул для встроенной графики, кодеки VideoDecode/VideoEncode. При работающем `nvidia-smi` карты NVIDIA берутся из него, а остальные адаптеры добавляются без дублей. При нескольких GPU каждая карточка по умолчанию свёрнута до ключевых показателей (загрузка, память GPU и температура при наличии), а кнопка «Показать всё» раскрывает полные данные; единственный GPU всегда показан полностью;
   - диски: модель, тип, объём, здоровье, тома, заполнение, чтение/запись, IOPS, задержка, активность; в Windows также шина и прошивка;
   - сеть: интерфейсы, адреса, скорость, MTU, MAC, RX/TX, ошибки и дропы. В Windows по умолчанию показываются подключённые физические адаптеры; виртуальные можно включить через `includeVirtualInterfaces: true` или явный список `interfaces`;
-  - **аппаратная конфигурация (Windows)**: производитель/модель/корпус/ОС, подробности CPU, материнская плата и BIOS, модули памяти (слот, объём, тип, номинальная и фактическая частота, форм-фактор, партномер), физические и виртуальные видеоадаптеры, физические диски и сетевые адаптеры; виртуальные сетевые адаптеры и дисплейные драйверы показываются отдельной сводкой;
+  - **аппаратная конфигурация (Windows)**: производитель/модель/корпус/ОС, подробности CPU, материнская плата и BIOS, модули памяти (слот, объём, тип, номинальная и фактическая частота, форм-фактор, партномер), физические и виртуальные видеоадаптеры, физические диски и сетевые адаптеры; виртуальные сетевые адаптеры и дисплейные драйверы показываются отдельной сводкой. При повреждённом хранилище WMI/CIM сбор автоматически переключается на реестр, SMBIOS, .NET и счётчики производительности;
   - графики температуры и PCIe GPU скрываются, если платформа не предоставляет эти показатели.
 - **Языки**: китайский (简体中文), русский и английский (следуют языку веб-интерфейса). Метаданные менеджера плагинов доступны на китайском, английском и русском в `locale/`.
 - **Только чтение**: Linux читает `/proc`, `/sys`, при необходимости вызывает `nvidia-smi`/`smartctl`; Windows запускает встроенный помощник `lib/windows-collector.ps1` (CIM/WMI, DXGI, счётчики производительности) и при наличии `nvidia-smi.exe`. Ничего не записывается на диск и не отправляется по сети.
@@ -234,7 +238,7 @@ MIT + NO CLAUDE License (MITNC-1.0) — see [LICENSE](LICENSE) for the complete 
 ## Требования и установка
 
 - DSH с веб-интерфейсом. Проверено на DSH `0.3.0-rc.3`, Windows 11 и Node 24.
-- **Windows 10/11**: встроенный Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), командлеты CIM/WMI (`Get-CimInstance`, `Get-PhysicalDisk`, `Get-NetAdapter`, `Get-NetAdapterStatistics`, `Get-StorageReliabilityCounter`) и компилятор C# .NET Framework для `Add-Type` (нужен только для DXGI). Обычно права администратора не требуются. Для подробной телеметрии NVIDIA желателен драйвер с `nvidia-smi.exe`.
+- **Windows 10/11**: встроенный Windows PowerShell 5.1 (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), командлеты CIM/WMI (`Get-CimInstance`, `Get-PhysicalDisk`, `Get-NetAdapter`, `Get-NetAdapterStatistics`, `Get-StorageReliabilityCounter`), счётчики `Get-Counter` и компилятор C# .NET Framework для `Add-Type` (нужен только для DXGI). Обычно права администратора не требуются. Если WMI сообщает «недопустимый класс/пространство имён», сбор автоматически переходит на `lib/windows-fallback.ps1` и разбор SMBIOS в `lib/smbios.js`; отсутствуют только данные дисков, доступные лишь через Storage WMI (прошивка, здоровье, температура, SMART). Для подробной телеметрии NVIDIA желателен драйвер с `nvidia-smi.exe`.
 - **Linux**: `/proc`, `/sys`; опционально `smartmontools` и драйвер NVIDIA с `nvidia-smi`.
 - Установка: **Плагины** → **Добавить плагин** → локальная папка этого репозитория (`dsh-host-monitor`, где лежит `package.json`). Внешние npm-пакеты не нужны. После изменения файлов перезагрузите профиль DSH или перезапустите DSH.
 
@@ -267,16 +271,16 @@ MIT + NO CLAUDE License (MITNC-1.0) — see [LICENSE](LICENSE) for the complete 
 | Область | Источник | Примечание |
 | --- | --- | --- |
 | CPU и ядра | Node `os.cpus()` | Загрузка по логическим процессорам |
-| Модель, сокеты, ядра, кэш, макс. частота | `Win32_Processor` | Показано в аппаратной конфигурации |
+| Модель, сокеты, ядра, кэш, макс. частота | `Win32_Processor`; резерв: реестр `CentralProcessor` + SMBIOS Type 4/7 | Показано в аппаратной конфигурации |
 | Частота | среднее `os.cpus()[].speed` | Значение, которое сообщает ОС |
 | Load average, PSI, температура CPU | Стандартные API Windows обычно не предоставляют | Остаётся пустым; load скрыт в компактном индикаторе, пустой график температуры скрыт. Температура ACPI запрашивается по возможности через `MSAcpi_ThermalZoneTemperature` |
-| Память и фиксация | Node `os.totalmem()/freemem()`, `Win32_PerfFormattedData_PerfOS_Memory` | Available, free/zero list, cache, Committed Bytes / Commit Limit; swap in/out недоступны |
+| Память и фиксация | Node `os.totalmem()/freemem()`, счётчики `\Memory\*` (резерв: `Win32_PerfFormattedData_PerfOS_Memory`) | Available, free/zero list, cache, Committed Bytes / Commit Limit; swap in/out недоступны |
 | GPU | DXGI + `GPUEngine`/`GPUAdapterMemory` либо `nvidia-smi -q` | Обобщённый путь не даёт температуру, вентилятор, питание, частоты, PCIe, занятость шины памяти и имена процессов GPU — эти поля не выдумываются |
-| Диски | `Get-PhysicalDisk`, `Win32_DiskDrive`, связи разделов, Node `statfsSync` | Заполнение томов пересчитывается каждый тик |
-| Ввод-вывод дисков | `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` | Байты/с, IOPS, задержка чтения/записи (взвешенная), активность, очередь |
+| Диски | `Get-PhysicalDisk`, `Win32_DiskDrive`, связи разделов, Node `statfsSync`; резерв: `disk\Enum`, `Partmgr\PartitionTableCache`, `MountedDevices` | Заполнение томов пересчитывается каждый тик; без WMI доступны модель, объём, шина и буквы дисков, но не прошивка/здоровье/температура |
+| Ввод-вывод дисков | счётчики `\PhysicalDisk(*)\*` (резерв: `Win32_PerfFormattedData_PerfDisk_PhysicalDisk`) | Байты/с, IOPS, задержка чтения/записи (взвешенная), активность, очередь |
 | Температура дисков | `Get-StorageReliabilityCounter` | Необязательно; часто недоступна (на тестовой машине отсутствует). `smartctl` в Windows не используется |
-| Сеть | `Get-NetAdapter`, `Get-NetAdapterStatistics`, Node `os.networkInterfaces()` | Скорость считается по разнице счётчиков; по умолчанию только подключённые физические адаптеры |
-| Компьютер, плата, BIOS, модули памяти | `Win32_ComputerSystem`, `Win32_SystemEnclosure`, `Win32_BaseBoard`, `Win32_BIOS`, `Win32_PhysicalMemory` | Серийные номера показываются, если прошивка их сообщает |
+| Сеть | `Get-NetAdapter`, `Get-NetAdapterStatistics`, Node `os.networkInterfaces()`; резерв: .NET `NetworkInterface` + реестр `Control\Network` | Скорость считается по разнице счётчиков; без WMI также доступны физические адаптеры, MAC, MTU и скорость; Wi-Fi Direct/Bluetooth отфильтровываются |
+| Компьютер, плата, BIOS, модули памяти | `Win32_*`; резерв: реестр `HARDWARE\DESCRIPTION\System\BIOS` и SMBIOS Type 1/2/3/17 | Серийные номера показываются, если прошивка их сообщает |
 
 Помощник PowerShell работает одним дочерним процессом и выдаёт NDJSON (`inventory`, затем `sample`). Первый запуск может занять несколько секунд из-за компиляции DXGI-помощника через `Add-Type`; последующие выборки быстрые. При выгрузке плагина процесс завершается. Проверка вручную:
 
@@ -286,7 +290,7 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File 
 
 ## API, разработка и лицензия
 
-Если нижний слот `shell.bottom` уже занят другим плагином (например, `experimental-inspector`), плагин не перекрывает его: компактный индикатор CPU/RAM появляется рядом с настройками в нижней части левой панели и открывает страницу мониторинга по нажатию. Если слот свободен, отображается полноширинная нижняя строка.
+Если нижний слот `shell.bottom` уже занят другим плагином (например, `experimental-inspector`), плагин не перекрывает его: компактный индикатор CPU / RAM / GPU VRAM появляется рядом с настройками в нижней части левой панели и открывает страницу мониторинга по нажатию. Если слот свободен, нижняя строка также показывает долю занятой видеопамяти.
 
 - `GET /host-monitor/api/snapshot` — текущий снимок (в Windows содержит `platform: "win32"`, `hardware`, `memory.commit`, `gpu.source` и др.).
 - `GET /host-monitor/api/history?seconds=600` — история за окно.

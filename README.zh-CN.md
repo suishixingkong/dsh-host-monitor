@@ -17,9 +17,9 @@ DeepSeek Harness Web UI 的宿主机资源监控插件。它在左侧边栏提�
   - **GPU**：两种平台都支持 `nvidia-smi` 的 NVIDIA 完整遥测。Windows 还通过 DXGI + WDDM 性能计数器支持 Intel/AMD/其他显卡：总体利用率、专用与共享显存、核显内存池、VideoDecode/VideoEncode 引擎活动。核显的合计指标明确标为 **GPU 内存（专用 + 共享）**，不冒充物理显存；`gpuMemoryUsage` 阈值在核显上按此合计池计算，在独显/NVIDIA 上按专用显存计算。`nvidia-smi` 可用时 NVIDIA 卡采用其数据并去重，非 NVIDIA 卡追加显示。存在多张显卡时，每张显卡默认只显示关键指标（使用率、所报告的 GPU 内存、有数据时的温度），点击“展开全部”可查看完整遥测；只有一张显卡时始终完整显示，不折叠。
   - **磁盘**：型号、类型、容量、健康状态、卷/挂载点、占用率、读写吞吐、IOPS、延迟、繁忙度；Windows 额外显示总线、固件。磁盘实时性能来自 Windows 物理磁盘性能计数器。
   - **网络**：接口、IP、速率、MTU、MAC、收发速率/包速率、利用率、错误与丢包。Windows 默认显示已连接的物理网卡；设置 `includeVirtualInterfaces: true` 或显式 `interfaces` 可显示虚拟网卡。
-  - **硬件配置（Windows）**：整机厂商/型号/机箱/系统、CPU 详细规格、主板与 BIOS、每条内存（插槽、容量、类型、标称与实际频率、形态、料号）、物理/虚拟显卡、物理硬盘（总线、固件、健康、盘符卷）、物理网卡；虚拟网卡和虚拟显示驱动单独汇总。
+  - **硬件配置（Windows）**：整机厂商/型号/机箱/系统、CPU 详细规格、主板与 BIOS、每条内存（插槽、容量、类型、标称与实际频率、形态、料号）、物理/虚拟显卡、物理硬盘（总线、盘符卷；WMI 可用时还会显示固件、健康与温度）、物理网卡；虚拟网卡和虚拟显示驱动单独汇总。WMI/CIM 仓库损坏时自动回退到注册表、SMBIOS、.NET 与性能计数器，不再显示“无效类/无效命名空间”。
   - **历史曲线**：CPU/内存、GPU 利用率/显存、网络、磁盘 I/O 等；当 Windows 无法取得温度或 GPU PCIe 吞吐时，不显示空白图表并明确标记缺失项。
-- **紧凑状态入口**：当全局单占槽位 `shell.bottom` 空闲时，窗口底部显示完整紧凑栏（主机名、CPU、内存、GPU、有数据时的温度和负载、网络、磁盘吞吐）；在 DSH 0.3.0-rc.3 等版本中，`shell.bottom` 已被 `experimental-inspector`（开发者工具底栏）占用，本插件不会覆盖它，而是在左侧栏底部设置旁注册一个紧凑的 CPU/RAM 状态按钮。二者点击都可打开监控页。
+- **紧凑状态入口**：当全局单占槽位 `shell.bottom` 空闲时，窗口底部显示完整紧凑栏（主机名、CPU、内存、GPU 使用率、GPU 显存占用比例、有数据时的温度和负载、网络、磁盘吞吐）；在 DSH 0.3.0-rc.3 等版本中，`shell.bottom` 已被 `experimental-inspector`（开发者工具底栏）占用，本插件不会覆盖它，而是在左侧栏底部设置旁注册一个紧凑的 `CPU / 内存 / 显存` 占用比例状态按钮（例如 `CPU 6% · 内存 60% · 显存 85%`）。二者点击都可打开监控页。
 - **界面语言**：简体中文（`zh`）、俄语（`ru`）、英语（`en`），跟随 DSH Web 界面语言自动切换；插件管理器的元数据也提供中文、英文、俄文（`locale/zh.json`、`locale/en.json`、`locale/ru.json`）。
 - **只读、无遥测**：不写系统配置、不发送网络数据、不安装驱动或第三方程序。
 - **无 npm 依赖、无构建步骤**，直接由 DSH 加载 `index.js`、`client.js` 和 `lib/`。
@@ -29,23 +29,23 @@ DeepSeek Harness Web UI 的宿主机资源监控插件。它在左侧边栏提�
 | 项目 | Windows 数据来源 | 缺失/限制说明 |
 | --- | --- | --- |
 | CPU 总使用率、每逻辑核 | Node `os.cpus()` 时间差 | 与 Linux 同样按逻辑核展示 |
-| CPU 型号/厂商/插槽/物理核/缓存/最大频率 | `Win32_Processor` | 在硬件配置面板显示 |
+| CPU 型号/厂商/插槽/物理核/缓存/最大频率 | `Win32_Processor`；回退：`CentralProcessor` 注册表 + SMBIOS Type 4/7 | 在硬件配置面板显示；WMI 不可用时仍可取得插槽、物理核、逻辑线程、L2/L3 缓存与最大频率 |
 | CPU 频率 | Node `os.cpus()[].speed` 平均值 | 操作系统报告的频率 |
 | load average、PSI、CPU 温度 | 标准 Windows API 不提供 | 返回空值；紧凑栏不显示 load，空温度图隐藏。会尽力读取 ACPI 热区，若固件/驱动暴露则显示 |
-| 内存与缓存 | Node `os.totalmem()/freemem()` + `Win32_PerfFormattedData_PerfOS_Memory` | `available` 即可用物理内存；`free` 为空闲/零页列表；`commit` 为 Committed Bytes / Commit Limit |
+| 内存与缓存 | Node `os.totalmem()/freemem()` + 性能计数器 `\Memory\*`（WMI 可用时回退到 `Win32_PerfFormattedData_PerfOS_Memory`） | `available` 即可用物理内存；`free` 为空闲/零页列表；`commit` 为 Committed Bytes / Commit Limit |
 | GPU | NVIDIA：`nvidia-smi -q`；其他：DXGI + `GPUEngine` / `GPUAdapterMemory` 计数器 | 通用路径**不提供** GPU 温度、风扇、功耗、核心/显存频率、PCIe 代际/宽度/吞吐、显存控制器占用率、GPU 进程名；这些字段隐藏或显示为不可用，不会伪造 |
-| 物理磁盘/卷 | `Get-PhysicalDisk`、`Win32_DiskDrive`、分区关联、Node `statfsSync` | 卷占用率每轮重新读取文件系统 |
-| 磁盘 I/O | `Win32_PerfFormattedData_PerfDisk_PhysicalDisk` | 读写字节/秒、IOPS、读/写延迟（按 IOPS 加权）、繁忙度、队列 |
+| 物理磁盘/卷 | `Get-PhysicalDisk`、`Win32_DiskDrive`、分区关联、Node `statfsSync`；回退：`disk\Enum` + `Partmgr\PartitionTableCache` + `MountedDevices` | 卷占用率每轮重新读取文件系统；WMI 损坏时仍可识别每块物理盘、容量、总线类型及盘符（固件/健康/温度/SMART 不可用） |
+| 磁盘 I/O | 性能计数器 `\PhysicalDisk(*)\*`（WMI 可用时回退到 `Win32_PerfFormattedData_PerfDisk_PhysicalDisk`） | 读写字节/秒、IOPS、读/写延迟（按 IOPS 加权）、繁忙度、队列 |
 | 磁盘温度 | `Get-StorageReliabilityCounter`（尽力而为） | 很多机器不返回（本机即不可用）；Windows 不使用 `smartctl` |
-| 网络适配器 | `Get-NetAdapter`、`Get-NetAdapterStatistics`、Node `os.networkInterfaces()` | 累计字节/包计数由 Node 做差得到速率；硬件面板列出物理网卡并汇总隐藏虚拟网卡数 |
-| 主板/BIOS/内存条/整机 | `Win32_BaseBoard`、`Win32_BIOS`、`Win32_PhysicalMemory`、`Win32_ComputerSystem`、`Win32_SystemEnclosure` | 固件提供的序列号会显示在本地页面 |
+| 网络适配器 | `Get-NetAdapter`、`Get-NetAdapterStatistics`、Node `os.networkInterfaces()`；回退：.NET `NetworkInterface` + `Control\Network` 注册表 | 累计字节/包计数由 Node 做差得到速率；WMI 损坏时仍可识别物理网卡、速率、MAC、MTU 与实时收发速率，并过滤 Wi‑Fi Direct/蓝牙等虚拟适配器 |
+| 主板/BIOS/内存条/整机 | `Win32_*`；回退：`HARDWARE\DESCRIPTION\System\BIOS` 与 SMBIOS Type 1/2/3/17 原始数据 | 可显示主板厂商/型号/版本、BIOS 版本与日期以及每条已安装内存的容量、类型、频率和料号；固件提供的序列号会显示在本地页面 |
 | 电压/风扇/电池/整条 PCIe 总线/SSD 磨损等 | Windows 自带 WMI 无通用数据源 | 不显示，不安装第三方驱动或代理 |
 
 ### 运行依赖
 
 - DSH Web UI；已在 DSH `0.3.0-rc.3`、Windows 11、Node 24 上验证。
 - Windows 10/11 自带的 **Windows PowerShell 5.1**：`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`。
-- 系统自带 CIM/WMI 命令（`Get-CimInstance`、`Get-PhysicalDisk`、`Get-NetAdapter`、`Get-NetAdapterStatistics`、`Get-StorageReliabilityCounter`）与 .NET Framework C# 编译器（`Add-Type`，仅用于 DXGI 探测）。
+- 系统自带 CIM/WMI 命令（`Get-CimInstance`、`Get-PhysicalDisk`、`Get-NetAdapter`、`Get-NetAdapterStatistics`、`Get-StorageReliabilityCounter`）与 .NET Framework C# 编译器（`Add-Type`，仅用于 DXGI 探测）。若本机 WMI 仓库损坏（`root/cimv2` 无类、Storage/StandardCimv2 命名空间缺失），采集器会自动改用注册表、SMBIOS、`.NET NetworkInterface/DriveInfo` 与 `Get-Counter`，无需管理员权限或系统修复。
 - 通常**不需要管理员权限**。NVIDIA 完整遥测可选：安装显卡驱动后自带的 `nvidia-smi.exe`（默认配置 `nvidia-smi` 时会自动在 `System32` 查找）。
 - Windows 首次启动会在后台启动一个只读 PowerShell 子进程，用 `Add-Type` 编译内嵌 DXGI 小工具，因此首个样本约需数秒（本机实测约 5–6 秒，含硬件清单）；之后约 1 秒一个样本。插件卸载时会终止该子进程。
 - 如果 `/etc/os-release` 或 Linux `/proc` 不存在（即 Windows 环境），Host 自动走 Windows 分支，不需要额外开关。
@@ -108,6 +108,7 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File 
 
 - 若 PowerShell 被执行策略或安全软件阻止，页面会显示采集错误；可通过 `windowsPowerShellCommand` 指向兼容的 Windows PowerShell 5.1 路径。
 - 若 `Add-Type` 被禁止，DXGI 通用 GPU 探测会失败并回退到 WMI 显示适配器清单（遥测显示不可用），其余 CPU/内存/磁盘/网络仍使用 WMI/Node 数据。
+- 若 `Get-CimInstance` 报“无效类 / 无效命名空间”，采集器会自动检测并切换到 `lib/windows-fallback.ps1` 的无 WMI 路径，并把原始 SMBIOS 交给 `lib/smbios.js` 解析。此时缺少的仅是由 Storage WMI 才提供的磁盘固件/健康/温度和 SMART 数据，CPU 拓扑、主板/BIOS、内存条、磁盘容量/盘符、网卡与实时速率均正常显示。
 - 无 NVIDIA 显卡时 `nvidia-smi` 找不到属于正常情况；Windows 上会自动展示可用的通用 GPU 数据。
 - 测试：
 
@@ -116,7 +117,7 @@ pnpm test          # 或 node --test
 node --test test/windows-live.test.js
 ```
 
-在 Windows 上会运行真实采集器与 `HostMonitor` 实机测试（约 13 秒）；非 Windows 平台自动跳过实机测试。测试同时校验中文、英文、俄文字典键完全一致。
+在 Windows 上会运行真实采集器与 `HostMonitor` 实机测试（约 15 秒）；非 Windows 平台自动跳过实机测试。测试同时校验中文、英文、俄文字典键完全一致、SMBIOS 解析、WMI-free 回退归一化以及左下角 GPU 显存占用比例文案。
 
 ## API
 

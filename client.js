@@ -3492,6 +3492,13 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'hm-root' }, h('div', { className: 'hm-page' }, header, body))
     }
 
+    function sidebarGpuMemoryPct(snap) {
+      const gpu = snap && snap.gpu
+      if (!gpu || gpu.enabled === false || gpu.available !== true) return null
+      const value = gpu.memory ? gpu.memory.usagePct : null
+      return value != null && Number.isFinite(Number(value)) ? Number(value) : null
+    }
+
     function CompactBar({ ctx }) {
       const lang = useLang()
       const t = makeT(lang)
@@ -3838,6 +3845,7 @@ body:not([data-ds-dark-theme]) .hm-summary, body:not([data-ds-dark-theme]) .hm-c
 .hm-disk { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base); min-width: 0; }
 .hm-disk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .hm-disk-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hm-disk-head > .hm-status, .hm-iface-head > .hm-status { flex: 1 1 0; min-width: 0; max-width: 100%; }
 .hm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--dsw-alias-border-l1); font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); white-space: nowrap; }
 .hm-disk-model { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
