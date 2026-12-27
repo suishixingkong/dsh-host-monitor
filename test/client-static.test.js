@@ -4,7 +4,7 @@ import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 
 const clientPath = new URL('../client.js', import.meta.url)
-const source = readFileSync(clientPath, 'utf8')
+const source = readFileSync(clientPath, 'utf8').replace(/\r\n/g, '\n').replace(/\r\n/g, '\n')
 
 function dictionaryBlock(lang) {
   const startMarker = `      ${lang}: {`
@@ -88,6 +88,7 @@ test('Windows and hardware inventory translations are present and non-empty', ()
     'gpu.expandAll',
     'gpu.collapse',
     'readonlyNoteWindows',
+    'bar.vram',
   ]
   for (const key of required) {
     assert.equal(typeof en[key], 'string', `en.${key}`)

@@ -213,6 +213,7 @@ window.__ModuleLoader__.load({
         'bar.cpu': 'CPU',
         'bar.ram': 'RAM',
         'bar.gpu': 'GPU',
+        'bar.vram': 'VRAM',
         'bar.temp': 'Темп',
         'bar.load': 'Load',
         'bar.net': 'Сеть',
@@ -490,6 +491,7 @@ window.__ModuleLoader__.load({
         'bar.cpu': 'CPU',
         'bar.ram': '内存',
         'bar.gpu': 'GPU',
+        'bar.vram': '显存',
         'bar.temp': '温度',
         'bar.load': '负载',
         'bar.net': '网络',
@@ -765,6 +767,7 @@ window.__ModuleLoader__.load({
         'bar.cpu': 'CPU',
         'bar.ram': 'RAM',
         'bar.gpu': 'GPU',
+        'bar.vram': 'VRAM',
         'bar.temp': 'Temp',
         'bar.load': 'Load',
         'bar.net': 'Net',
@@ -3487,6 +3490,13 @@ window.__ModuleLoader__.load({
       }
 
       return h('div', { className: 'hm-root' }, h('div', { className: 'hm-page' }, header, body))
+    }
+
+    function sidebarGpuMemoryPct(snap) {
+      const gpu = snap && snap.gpu
+      if (!gpu || gpu.enabled === false || gpu.available !== true) return null
+      const value = gpu.memory ? gpu.memory.usagePct : null
+      return value != null && Number.isFinite(Number(value)) ? Number(value) : null
     }
 
     function CompactBar({ ctx }) {
