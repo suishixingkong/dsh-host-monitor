@@ -141,6 +141,8 @@ window.__ModuleLoader__.load({
         'net.noAddress': 'нет адреса',
         'gpu.title': 'GPU',
         'gpu.count': 'GPU: {n}',
+        'gpu.indexZeroHint': 'Значения через /: от GPU 0.',
+        'gpu.indexedMetric': 'GPU {index}: {detail}',
         'gpu.usage': 'Загрузка',
         'gpu.memory': 'Видеопамять',
         'gpu.memoryPool': 'Память GPU (выделенная + общая)',
@@ -419,6 +421,8 @@ window.__ModuleLoader__.load({
         'net.noAddress': '无地址',
         'gpu.title': 'GPU',
         'gpu.count': 'GPU：{n}',
+        'gpu.indexZeroHint': '斜杠分隔，从 GPU 0 起按卡片顺序。',
+        'gpu.indexedMetric': 'GPU {index}：{detail}',
         'gpu.usage': '使用率',
         'gpu.memory': '显存',
         'gpu.memoryPool': 'GPU 内存（专用 + 共享）',
@@ -695,6 +699,8 @@ window.__ModuleLoader__.load({
         'net.noAddress': 'no address',
         'gpu.title': 'GPU',
         'gpu.count': 'GPUs: {n}',
+        'gpu.indexZeroHint': 'Slash-separated values follow GPU 0 card order.',
+        'gpu.indexedMetric': 'GPU {index}: {detail}',
         'gpu.usage': 'Usage',
         'gpu.memory': 'Video memory',
         'gpu.memoryPool': 'GPU memory (dedicated + shared)',
@@ -893,6 +899,8 @@ window.__ModuleLoader__.load({
       paused: false,
       refreshing: false,
       inflight: false,
+      requestId: 0,
+      snapAt: 0,
       timer: null,
       intervalMs: 2000,
       windowSec: 600,
@@ -924,10 +932,13 @@ window.__ModuleLoader__.load({
 
     async function requestStore() {
       if (store.inflight) return
+      const requestId = store.requestId + 1
+      store.requestId = requestId
       store.inflight = true
       store.refreshing = true
       notifyStore()
       const controller = new AbortController()
+      store.controller = controller
       const timeout = setTimeout(() => controller.abort(), 8000)
       try {
         const snapRes = await fetch(SNAPSHOT_URL, {
@@ -935,6 +946,7 @@ window.__ModuleLoader__.load({
           cache: 'no-store',
           signal: controller.signal,
         })
+        if (requestId !== store.requestId) return
         if (!snapRes.ok) {
           throw new Error(snapRes.status === 401 || snapRes.status === 403 ? 'auth' : 'http-' + snapRes.status)
         }
@@ -950,6 +962,7 @@ window.__ModuleLoader__.load({
             cache: 'no-store',
             signal: controller.signal,
           })
+          if (requestId !== store.requestId) return
           if (histRes.ok) {
             const histJson = await histRes.json()
             if (histJson && histJson.ok && histJson.data && Array.isArray(histJson.data.points)) {
@@ -960,18 +973,22 @@ window.__ModuleLoader__.load({
           if (histError && histError.name === 'AbortError') throw histError
         }
         store.snap = data
+        store.snapAt = Date.now()
         if (points !== null) store.history = points
         store.error = null
       } catch (err) {
         if (err && err.name === 'AbortError') store.error = 'timeout'
         else store.error = err && err.message ? err.message : 'network'
       } finally {
-        clearTimeout(timeout)
-        store.inflight = false
-        store.refreshing = false
-        store.lastFetchAt = Date.now()
-        notifyStore()
-        scheduleStore()
+        if (requestId === store.requestId) {
+          clearTimeout(timeout)
+          store.controller = null
+          store.inflight = false
+          store.refreshing = false
+          store.lastFetchAt = Date.now()
+          notifyStore()
+          scheduleStore()
+        }
       }
     }
 
@@ -1024,21 +1041,21 @@ window.__ModuleLoader__.load({
 
     function resumeStore() {
       if (!store.paused) return
+      refreshStore()
+    }
+
+    function refreshStore() {
+      if (!store.active) return
       store.paused = false
+      if (store.timer) {
+        clearTimeout(store.timer)
+        store.timer = null
+      }
       notifyStore()
       if (!store.active) {
         startStore()
         return
       }
-      if (store.timer) {
-        clearTimeout(store.timer)
-        store.timer = null
-      }
-      if (!store.inflight) requestStore()
-    }
-
-    function refreshStore() {
-      if (!store.active) return
       if (store.timer) {
         clearTimeout(store.timer)
         store.timer = null
@@ -1061,6 +1078,7 @@ window.__ModuleLoader__.load({
       }, [])
       return {
         snap: store.snap,
+        snapAt: store.snapAt,
         history: store.history,
         error: store.error,
         paused: store.paused,
@@ -3492,11 +3510,40 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'hm-root' }, h('div', { className: 'hm-page' }, header, body))
     }
 
-    function sidebarGpuMemoryPct(snap) {
+    function sidebarGpuValues(snap) {
       const gpu = snap && snap.gpu
-      if (!gpu || gpu.enabled === false || gpu.available !== true) return null
-      const value = gpu.memory ? gpu.memory.usagePct : null
-      return value != null && Number.isFinite(Number(value)) ? Number(value) : null
+      if (!gpu || gpu.enabled === false || gpu.available !== true) return []
+      const read = (values, key) => {
+        const value = values[key]
+        const n = value != null && typeof value !== 'boolean' ? Number(value) : NaN
+        return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 10) / 10 : null
+      }
+      const gpus = Array.isArray(snap.gpus) && snap.gpus.length > 0 ? snap.gpus : [gpu]
+      return gpus.map((card) => ({
+        usagePct: read(card.usage || {}, 'gpuPct'),
+        memoryPct: read(card.memory || {}, 'usagePct'),
+        updatedAt: card.updatedAt,
+      }))
+    }
+
+    function formatSidebarGpu(values, label, memoryLabel, lang, now) {
+      if (!values || values.length === 0) return ''
+      const field = (key) => values.map((value) => {
+        const timestamp = value.updatedAt
+        if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return null
+        if (now != null && Number.isFinite(now) && now - timestamp >= 60000) return null
+        return value[key]
+      })
+      const list = (items) => items.map((v) => fmtPct(lang, v, 0)).join(' / ')
+      const usage = field('usagePct')
+      const memory = field('memoryPct')
+      return {
+        hasUsage: usage.some((v) => v != null),
+        hasMemory: memory.some((v) => v != null),
+        usage: 'GPU ' + list(usage),
+        memory: memoryLabel + ' ' + list(memory),
+        text: list(usage) + ' · ' + list(memory),
+      }
     }
 
     function CompactBar({ ctx }) {
@@ -3520,7 +3567,10 @@ window.__ModuleLoader__.load({
         const cpu = snap.cpu
         const memory = snap.memory
         const gpu = snap.gpu
-        const gpuMemoryPct = sidebarGpuMemoryPct(snap)
+        const gpus = sidebarGpuValues(snap)
+        const multiple = gpus.length > 1
+        const vramPercent = gpus.map((card) => card.memoryPct).filter((v) => v != null)
+        const separate = multiple ? formatSidebarGpu(gpus, t('bar.gpu'), t('bar.vram'), lang, um.snapAt) : null
         const disks = snap.disks || []
         const net = snap.network || {}
         const netRx = net.totals ? net.totals.rxBps : null
@@ -3530,24 +3580,25 @@ window.__ModuleLoader__.load({
           (sum, d) => sum + ((d.io && d.io.readBps) || 0) + ((d.io && d.io.writeBps) || 0),
           0,
         )
-        const gpuItem =
-          gpu && gpu.enabled !== false && gpu.available
-            ? h(
-                'span',
-                { className: 'hm-bar-item', key: 'gpu' },
-                h('span', { className: 'hm-bar-k' }, t('bar.gpu')),
-                h('span', { className: 'hm-bar-v' }, fmtPct(lang, gpu.usagePct, 0)),
-              )
-            : null
-        const vramItem =
-          gpuMemoryPct != null
-            ? h(
-                'span',
-                { className: 'hm-bar-item', key: 'vram' },
-                h('span', { className: 'hm-bar-k' }, t('bar.vram')),
-                h('span', { className: 'hm-bar-v' }, fmtPct(lang, gpuMemoryPct, 0)),
-              )
-            : null
+        const gpuItems = multiple
+          ? [separate.hasUsage ? h('span', { className: 'hm-bar-item', key: 'gpu', title: separate.text },
+              h('span', { className: 'hm-bar-k' }, t('bar.gpu')),
+              h('span', { className: 'hm-bar-v' }, separate.usage.slice('GPU '.length))) : null,
+            separate.hasMemory ? h('span', { className: 'hm-bar-item', key: 'vram', title: separate.text },
+              h('span', { className: 'hm-bar-k' }, t('bar.vram')),
+              h('span', { className: 'hm-bar-v' }, separate.memory.slice(t('bar.vram').length + 1))) : null]
+          : [
+              gpu && gpu.enabled !== false && gpu.available
+                ? h('span', { className: 'hm-bar-item', key: 'gpu' },
+                    h('span', { className: 'hm-bar-k' }, t('bar.gpu')),
+                    h('span', { className: 'hm-bar-v' }, fmtPct(lang, gpu.usagePct, 0)))
+                : null,
+              vramPercent.length > 0 && vramPercent[0] != null
+                ? h('span', { className: 'hm-bar-item', key: 'vram' },
+                    h('span', { className: 'hm-bar-k' }, t('bar.vram')),
+                    h('span', { className: 'hm-bar-v' }, fmtPct(lang, vramPercent[0], 0)))
+                : null,
+            ]
         const itemList = [
           h(
             'span',
@@ -3561,8 +3612,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'hm-bar-k' }, t('bar.ram')),
             h('span', { className: 'hm-bar-v' }, fmtPct(lang, memory.usagePct, 0)),
           ),
-          gpuItem,
-          vramItem,
+          ...gpuItems,
         ]
         if (cpu.temperatureC != null) {
           itemList.push(
@@ -3660,7 +3710,11 @@ window.__ModuleLoader__.load({
           // ignore navigation failure
         }
       }
-      const gpuMemoryPct = sidebarGpuMemoryPct(snap)
+      const gpus = sidebarGpuValues(snap)
+      const multiple = gpus.length > 1
+      const gpuLive = multiple ? formatSidebarGpu(gpus, t('bar.gpu'), t('bar.vram'), lang, um.snapAt) : null
+      const gpuMemoryPct = (multiple ? gpus.map((card) => card.memoryPct) : [snap && snap.gpu ? snap.gpu.memory?.usagePct ?? null : null])
+        .filter((v) => !multiple && typeof v === 'number' || typeof v === 'number' && Number.isFinite(v))
       const liveValues =
         'CPU ' +
         fmtPct(lang, snap && snap.cpu ? snap.cpu.usagePct : null, 0) +
@@ -3668,7 +3722,9 @@ window.__ModuleLoader__.load({
         t('bar.ram') +
         ' ' +
         fmtPct(lang, snap && snap.memory ? snap.memory.usagePct : null, 0) +
-        (gpuMemoryPct != null ? ' · ' + t('bar.vram') + ' ' + fmtPct(lang, gpuMemoryPct, 0) : '')
+        (multiple
+          ? (gpuLive.hasUsage ? ' · ' + gpuLive.usage : '') + (gpuLive.hasMemory ? ' · ' + gpuLive.memory : '')
+          : gpuMemoryPct.length > 0 ? ' · ' + t('bar.vram') + ' ' + fmtPct(lang, gpuMemoryPct[0], 0) : '')
       let dotStatus = 'unknown'
       let label = um.error ? t('bar.noData') : t('loadingShort')
       let statusText = ''
@@ -3689,13 +3745,26 @@ window.__ModuleLoader__.load({
       }
       const accessibleLabel =
         t('bar.open') + ': ' + label + (statusText ? ' · ' + statusText : '')
+      const titleParts = [ready ? liveValues : label]
+      if (ready && gpus.length > 1 && gpus.some((card) => card.memoryPct != null)) {
+        titleParts.push(t('gpu.indexZeroHint'))
+        for (const reason of sortReasonList(snap.gpu && snap.gpu.reasons)) {
+          if (!['gpu.usage', 'gpu.memory', 'gpu.memoryPool'].includes(reason.code)) continue
+          const match = /^GPU (\d+)$/.exec(reason.target || '')
+          if (!match) continue
+          titleParts.push(t('gpu.indexedMetric', {
+            index: match[1],
+            detail: formatReason(reason, t, lang),
+          }))
+        }
+      }
       return h(
         'button',
         {
           type: 'button',
           className: 'hm-sb-status',
           onClick: open,
-          title: accessibleLabel,
+          title: titleParts.join('\n'),
           'aria-label': accessibleLabel,
         },
         h('span', { className: 'hm-dot hm-dot-' + dotStatus, 'aria-hidden': true }),
@@ -3938,7 +4007,7 @@ body:not([data-ds-dark-theme]) .hm-summary, body:not([data-ds-dark-theme]) .hm-c
 .hm-bar-host { overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
 .hm-bar-item { display: inline-flex; align-items: baseline; gap: 5px; }
 .hm-bar-k { color: var(--dsw-alias-label-tertiary); }
-.hm-bar-v { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; font-weight: 550; }
+.hm-bar-v { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; font-weight: inherit; }
 .hm-bar-muted { color: var(--dsw-alias-label-tertiary); }
 .hm-bar-paused { padding: 1px 6px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-state-warn-primary); font-size: 10.5px; }
 .hm-bar-spacer { flex: 1; }
@@ -3947,6 +4016,7 @@ body:not([data-ds-dark-theme]) .hm-summary, body:not([data-ds-dark-theme]) .hm-c
 .hm-sb-status:hover { background: var(--dsw-alias-bg-layer-2); }
 .hm-sb-status:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .hm-sb-status-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@container (max-width: 560px) { .hm-sb-status-text { white-space: normal; line-height: 1.2; } }
 @container (min-width: 720px) { .hm-vitals-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (min-width: 1400px) { .hm-vitals-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); } }
 @container (min-width: 1200px) { .hm-chart-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
